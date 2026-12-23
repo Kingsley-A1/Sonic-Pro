@@ -148,7 +148,7 @@ function playPowerOnSound() {
 let vizOverlayTimeout = null;
 function showVizOverlay(text) {
   if (!vizOverlay) return;
-  const defaultText = `Welcome to\nKING SON♪C Pro`;
+  const defaultText = `Welcome to\nSonic Piano`;
   const t = text || defaultText;
   // place text respecting newlines
   const lines = t.split("\n");
@@ -428,7 +428,7 @@ if (window.MediaRecorder) {
       .toISOString()
       .replace(/[:.]/g, "-")
       .slice(0, 19);
-    a.download = `KingSonicPro_Session_${timestamp}.wav`;
+    a.download = `SonicPiano_Session_${timestamp}.wav`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -895,7 +895,7 @@ window.setTheme = function (themeName) {
   if (!shareBtn) return;
 
   const shareData = {
-    title: "KING SON♪C Pro",
+    title: "Sonic Piano",
     text: "Premium Performance • Built with Passion • Built For You! 🎹 Check out this amazing web piano!",
     url: window.location.href,
   };
@@ -944,7 +944,7 @@ window.setTheme = function (themeName) {
   function showShareModal() {
     const url = encodeURIComponent(window.location.href);
     const text = encodeURIComponent(
-      "Check out KING SON♪C Pro - Premium Performance • Built with Passion • Built For You! 🎹"
+      "Check out Sonic Piano - Premium Performance • Built with Passion • Built For You! 🎹"
     );
 
     // Create a simple share modal
@@ -953,7 +953,7 @@ window.setTheme = function (themeName) {
     modal.innerHTML = `
       <div class="share-modal-backdrop"></div>
       <div class="share-modal-content">
-        <h3>Share KING SON♪C Pro</h3>
+        <h3>Share Sonic Piano</h3>
         <div class="share-options">
           <a href="https://wa.me/?text=${text}%20${url}" target="_blank" rel="noopener" class="share-option whatsapp">
             <span>📱</span> WhatsApp
@@ -1079,7 +1079,7 @@ window.setTheme = function (themeName) {
   function setupSocialLinks() {
     const url = encodeURIComponent(window.location.href);
     const text = encodeURIComponent(
-      "🎹 Just played amazing music on KING SON♪C Pro! Premium Performance • Built with Passion • Built For You!"
+      "🎹 Just played amazing music on Sonic Piano! Premium Performance • Built with Passion • Built For You!"
     );
 
     if (whatsappLink)
@@ -1114,8 +1114,8 @@ window.setTheme = function (themeName) {
   // Native share handler
   async function handleNativeShare() {
     const shareData = {
-      title: "KING SON♪C Pro",
-      text: `🎹 I just played ${notesPlayedCount} notes on KING SON♪C Pro! Try this amazing Mobile Piano - Premium Performance • Built with Passion • Built For You!`,
+      title: "Sonic Piano",
+      text: `🎹 I just played ${notesPlayedCount} notes on Sonic Piano! Try this amazing Mobile Piano - Premium Performance • Built with Passion • Built For You!`,
       url: window.location.href,
     };
 
@@ -1575,14 +1575,8 @@ document.addEventListener("keyup", (e) => {
 (function initOnboardingTour() {
   const TOUR_STORAGE_KEY = "kingsonicpro_tour_completed";
 
-  // Tour steps configuration - Power button FIRST (critical!)
+  // Tour steps configuration
   const TOUR_STEPS = [
-    {
-      target: "#power-toggle",
-      title: "🔌 Power On/Off",
-      tip: "The piano is OFF by default. Click this button to turn it ON and start playing!",
-      position: "bottom",
-    },
     {
       target: ".pressed-key-display",
       title: "🎵 Key Display",
@@ -1665,8 +1659,8 @@ document.addEventListener("keyup", (e) => {
     const step = TOUR_STEPS[stepIndex];
     const targetEl = document.querySelector(step.target);
 
-    if (!targetEl) {
-      // Skip this step if target not found
+    if (!targetEl || !targetEl.offsetWidth) {
+      // Skip this step if its target is missing or hidden on this screen
       showStep(stepIndex + 1);
       return;
     }

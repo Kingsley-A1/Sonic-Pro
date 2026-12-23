@@ -1873,19 +1873,23 @@ input[disabled] {
 .onboarding-tour.active {
   opacity: 1;
   visibility: visible;
+}
+
+.onboarding-tour.active .tour-tooltip {
   pointer-events: auto;
 }
 
 .tour-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.75);
+  /* No dimming: the piano stays visible and playable behind the tips. */
+  background: transparent;
 }
 
 .tour-spotlight {
   position: absolute;
   border-radius: 12px;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 0 0 3px var(--primary-color), 0 0 24px 4px var(--primary-color);
   background: transparent;
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
   pointer-events: none;

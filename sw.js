@@ -1,8 +1,8 @@
-// KING SON♪C Pro - Service Worker
+// Sonic Piano - Service Worker
 // Cache First, Network Fallback Strategy
 // GitHub Pages compatible with relative paths
 
-const CACHE_NAME = "king-sonic-pro-v9";
+const CACHE_NAME = "sonic-piano-v10";
 
 // Get the base path dynamically for GitHub Pages support
 const getBasePath = () => {

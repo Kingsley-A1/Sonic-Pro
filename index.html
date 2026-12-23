@@ -165,7 +165,7 @@
     >
       <div class="msg">
         <strong>🎹 Rotate Your Device</strong><br /><br />
-        KING SON♪C Pro requires landscape orientation for the best piano
+        Sonic Piano requires landscape orientation for the best piano
         experience.
       </div>
     </div>
@@ -461,13 +461,13 @@
       <div class="tour-tooltip" id="tour-tooltip">
         <div class="tour-tooltip-content">
           <h4 id="tour-title">Welcome!</h4>
-          <p id="tour-tip">Let's get you started with KING SON♪C Pro!</p>
+          <p id="tour-tip">Let's get you started with Sonic Piano!</p>
         </div>
         <div class="tour-actions">
           <button id="tour-skip" class="tour-btn-skip">Skip Tour</button>
           <button id="tour-next" class="tour-btn-next">Next →</button>
         </div>
-        <div class="tour-progress" id="tour-progress">Step 1 of 6</div>
+        <div class="tour-progress" id="tour-progress">Step 1 of 5</div>
       </div>
     </div>
 
@@ -479,12 +479,12 @@
     >
       <div class="landscape-banner-content">
         <div class="landscape-banner-icon">
-          <img src="icons/icon-72x72.png" alt="KING SON♪C Pro" />
+          <img src="icons/icon-72x72.png" alt="Sonic Piano" />
         </div>
         <div class="landscape-banner-text">
           <span class="landscape-banner-title">🎹 Love the experience?</span>
           <span class="landscape-banner-subtitle"
-            >Install KING SON♪C Pro for offline access & faster loading</span
+            >Install Sonic Piano for offline access & faster loading</span
           >
         </div>
         <div class="landscape-banner-actions">
@@ -522,7 +522,7 @@
             <div class="install-icon-glow"></div>
           </div>
           <div class="install-card-header">
-            <h3>Install KING SON♪C Pro</h3>
+            <h3>Install Sonic Piano</h3>
             <p>Get the full app experience with offline support!</p>
           </div>
           <ul class="install-features">
@@ -570,7 +570,7 @@
           </div>
           <div class="install-card-header">
             <h3>Installation Complete! 🎉</h3>
-            <p>KING SON♪C Pro is ready to use</p>
+            <p>Sonic Piano is ready to use</p>
           </div>
           <button id="open-app-btn" class="install-btn-primary success">
             <span class="install-btn-icon">🚀</span>
@@ -590,7 +590,7 @@
 
         <h2 class="exit-share-title">Enjoyed Playing?</h2>
         <p class="exit-share-subtitle">
-          Share KING SON♪C Pro with your friends and let them experience the
+          Share Sonic Piano with your friends and let them experience the
           music too!
         </p>
 
@@ -843,7 +843,7 @@
 
           // Trigger confetti-like celebration in the visualizer
           if (typeof showVizOverlay === "function") {
-            showVizOverlay("🎉 Installed!\nKING SON♪C Pro is ready");
+            showVizOverlay("🎉 Installed!\nSonic Piano is ready");
           }
 
           // Auto-hide after 5 seconds if user doesn't click "Open App"
@@ -867,7 +867,7 @@
           <div class="ios-install-content">
             <button class="ios-install-close">&times;</button>
             <div class="ios-install-header">
-              <img src="icons/icon-96x96.png" alt="KING SON♪C Pro" class="ios-install-icon">
+              <img src="icons/icon-96x96.png" alt="Sonic Piano" class="ios-install-icon">
               <h3>Install on iPhone/iPad</h3>
             </div>
             <div class="ios-install-steps">
@@ -884,7 +884,7 @@
                 <span class="step-text">Tap <strong>"Add"</strong> in the top right corner</span>
               </div>
             </div>
-            <p class="ios-install-note">🎹 Then open KING SON♪C Pro from your home screen for the full app experience!</p>
+            <p class="ios-install-note">🎹 Then open Sonic Piano from your home screen for the full app experience!</p>
             <button class="ios-install-done">Got it!</button>
           </div>
         `;
@@ -1052,7 +1052,7 @@
           openAppBtn.addEventListener("click", () => {
             hideInstallCard();
             if (typeof showVizOverlay === "function") {
-              showVizOverlay("Welcome!\nEnjoy KING SON♪C Pro 🎹");
+              showVizOverlay("Welcome!\nEnjoy Sonic Piano 🎹");
             }
           });
         }
@@ -1075,9 +1075,8 @@
           const hasSeenBefore = localStorage.getItem("installPromptSeen");
           
           if (!hasSeenBefore) {
-            console.log("📲 FIRST VISIT - showing install prompt IMMEDIATELY");
+            // Let a new visitor play first; the install card can wait for the next visit.
             localStorage.setItem("installPromptSeen", "true");
-            showInstallCard();
             return;
           }
 
