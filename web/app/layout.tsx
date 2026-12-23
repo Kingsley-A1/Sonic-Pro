@@ -2,21 +2,33 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/schibsted-grotesk";
 import "./globals.css";
 
+const description = "A real grand piano in your pocket. Play eight glowing keys or all eighty-eight.";
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://sonicpro.vercel.app"),
   title: "Sonic Piano",
-  description: "A real grand piano in your browser. Play eight big keys or all eighty-eight.",
+  description,
+  icons: { apple: "/icons/apple.png" },
+  appleWebApp: { capable: true, title: "Sonic Piano", statusBarStyle: "black-translucent" },
+  openGraph: { title: "Sonic Piano", description, type: "website", url: "/", images: [{ url: "/share.jpg", width: 1200, height: 630 }] },
+  twitter: { card: "summary_large_image", title: "Sonic Piano", description, images: ["/share.jpg"] },
 };
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#cfd5d2",
+  themeColor: "#080c14",
 };
+
+// Runs before the first paint, so a saved room never flashes the wrong colours.
+const restoreRoom = `try{var r=localStorage.getItem("sonic-piano:room");if(r)document.documentElement.dataset.room=r}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" data-room="starlight" suppressHydrationWarning>
+      <body>
+        <script dangerouslySetInnerHTML={{ __html: restoreRoom }} />
+        {children}
+      </body>
     </html>
   );
 }

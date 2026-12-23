@@ -13,6 +13,7 @@ export function usePointers(
     const el = ref.current;
     if (!el) return;
     const held = new Map<number, { midi: number; chord?: number[] } | null>();
+    let slid = 0;
     const lift = (id: number) => {
       const h = held.get(id);
       if (h) instrument.release(h.midi, h.chord);
@@ -23,6 +24,7 @@ export function usePointers(
       if (hit?.midi === now?.midi) return;
       lift(e.pointerId);
       if (!hit) return void held.set(e.pointerId, null);
+      if (now && ++slid === 3) instrument.did("slide");
       const chord = chordFor?.(hit.midi);
       held.set(e.pointerId, { midi: hit.midi, chord });
       instrument.press(hit.midi, hit.velocity, chord);

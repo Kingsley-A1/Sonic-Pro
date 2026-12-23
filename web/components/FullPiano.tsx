@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { instrument } from "@/lib/instrument";
 import { fullName, isBlack, noteName } from "@/lib/music";
-import type { Song } from "@/lib/songs";
 import { usePointers } from "./usePointers";
 
 const FIRST = 21;
@@ -22,7 +21,7 @@ for (let midi = FIRST, white = 0; midi <= LAST; midi++) {
 }
 const leftOf = (midi: number) => KEYS[midi - FIRST].left;
 
-export function FullPiano({ song }: { song: Song | null }) {
+export function FullPiano({ notes }: { notes: number[] | null }) {
   const bed = useRef<HTMLDivElement>(null);
   const els = useRef(new Map<number, HTMLElement>());
   const [shown, setShown] = useState(15);
@@ -44,9 +43,9 @@ export function FullPiano({ song }: { song: Song | null }) {
 
   // Start each song with its hands in view; otherwise start around middle C.
   useEffect(() => {
-    const notes = song ? song.steps.map((s) => leftOf(s.note)) : [leftOf(60), leftOf(76)];
-    scrollTo((Math.min(...notes) + Math.max(...notes) + 1) / 2 - view.current.shown / 2);
-  }, [song, shown, scrollTo]);
+    const at = (notes ?? [60, 76]).map(leftOf);
+    scrollTo((Math.min(...at) + Math.max(...at) + 1) / 2 - view.current.shown / 2);
+  }, [notes, shown, scrollTo]);
 
   useEffect(() => {
     const light = (midi: number | null) => {

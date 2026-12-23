@@ -1,23 +1,27 @@
 /**
  * Eight sculpted keys in three.js. Pure view: it is told which keys are down
  * and which comes next, and reports which key is under a finger.
- * Draws only while something is moving, to spare phone batteries.
+ *
+ * Light seeps up between the keys. Each strike sends a ripple of it outwards.
+ * Draws only while something is moving, and lowers its own resolution if the
+ * phone can't keep up, so it never costs the sound anything.
  */
 import {
-  BoxGeometry, CanvasTexture, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Raycaster, Scene,
-  ShadowMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, type Texture,
+  AddEquation, BoxGeometry, BufferAttribute, CanvasTexture, Color, DirectionalLight, Group, Mesh, CustomBlending, MeshBasicMaterial,
+  MeshStandardMaterial, NeutralToneMapping, OneFactor, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Raycaster, Scene,
+  ShadowMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, ZeroFactor, type Texture,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import type { Room } from "./rooms.ts";
 
 const W = 1;
 const GAP = 0.09;
 const H = 0.62;
 const WALL = 0.24;
 const TRAVEL = 0.13; // radians
-const WHITE = new Color("#f4f3ee");
-const ORANGE = new Color("#ff5a1f");
+const REST = 0.42; // light between the keys when nothing is played
+const RIPPLE_SPEED = 13; // keys per second
 
 type Key = {
   pivot: Group;
@@ -28,7 +32,12 @@ type Key = {
   speed: number;
   target: number;
   glow: number;
+  /** Light on the tray under this key. */
+  light: number;
 };
+/** A band of light across a whole row, blended smoothly from key to key. */
+type Band = { mesh: Mesh<PlaneGeometry, MeshBasicMaterial>; first: number; power: number };
+type Ripple = { from: number; strength: number; age: number };
 
 export class KeyScene {
   private renderer: WebGLRenderer;
@@ -44,20 +53,29 @@ export class KeyScene {
   private next = -1;
   private raf = 0;
   private last = 0;
+  private slow = 0;
+  private sharpness = 2;
+  private size = [0, 0];
+  private ripples: Ripple[] = [];
+  private bands: Band[] = [];
+  private halo: Mesh<PlaneGeometry, MeshBasicMaterial> | null = null;
+  private sun: DirectionalLight;
+  private room: Room;
+  private keyColor = new Color();
+  private lightColor = new Color();
 
-  constructor(canvas: HTMLCanvasElement, private still: boolean) {
+  constructor(canvas: HTMLCanvasElement, private still: boolean, room: Room) {
+    this.room = room;
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
     this.renderer.toneMapping = NeutralToneMapping;
-    this.renderer.toneMappingExposure = 0.82;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     const pmrem = new PMREMGenerator(this.renderer);
     this.env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.scene.environment = this.env;
-    this.scene.environmentIntensity = 0.55;
 
-    const sun = new DirectionalLight("#fff6ea", 2.6);
+    const sun = (this.sun = new DirectionalLight());
     sun.position.set(-5, 9, 2.5);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
@@ -66,13 +84,31 @@ export class KeyScene {
     Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 24 });
     this.scene.add(sun, this.body);
     canvas.addEventListener("webglcontextrestored", this.wake);
+    this.dress();
+  }
+
+  setRoom(room: Room) {
+    if (room === this.room) return;
+    this.room = room;
+    this.dress();
+    if (this.twoRows !== null) this.build(this.twoRows, this.depth);
+    this.wake();
+  }
+  private dress() {
+    const { room } = this;
+    this.renderer.toneMappingExposure = room.exposure;
+    this.scene.environmentIntensity = room.fill;
+    this.sun.color.set(room.lamp);
+    this.sun.intensity = room.lampPower;
+    this.keyColor.set(room.key);
+    this.lightColor.set(room.light);
   }
 
   /** Landscape gets one row of eight; portrait gets two rows of four, so keys stay finger-sized. */
   resize(w: number, h: number) {
     if (!w || !h) return;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.renderer.setSize(w, h, false);
+    this.size = [w, h];
+    this.applySize();
     this.camera.aspect = w / h;
     const two = w / h < 1.15;
     const depth = two ? Math.min(3.1, Math.max(2, (4.6 * h) / w / 2 - 0.5)) : Math.min(4, Math.max(2.9, (8.6 * h) / w));
@@ -81,6 +117,11 @@ export class KeyScene {
     // Resizing wipes the canvas; draw now rather than show a blank frame.
     this.renderer.render(this.scene, this.camera);
     this.wake();
+  }
+
+  private applySize() {
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.sharpness));
+    this.renderer.setSize(this.size[0], this.size[1], false);
   }
 
   private build(two: boolean, depth: number) {
@@ -94,7 +135,11 @@ export class KeyScene {
     const length = rows * rowPitch - WALL;
 
     // The case: one lacquered tray, built from its floor, sides and bars.
-    const lacquer = new MeshStandardMaterial({ color: ORANGE, roughness: 0.42, metalness: 0 });
+    const lacquer = new MeshStandardMaterial({ color: this.room.case, roughness: this.room.gloss, metalness: 0 });
+    if (this.room.wood) {
+      lacquer.map = grain();
+      lacquer.color.set("#ffffff");
+    }
     const part = (w: number, h: number, d: number, x: number, y: number, z: number) => {
       const m = new Mesh(new RoundedBoxGeometry(w, h, d, 5, Math.min(0.11, h / 2, d / 2, w / 2)), lacquer);
       m.position.set(x, y, z);
@@ -109,11 +154,27 @@ export class KeyScene {
     part(outW, 0.4, WALL, 0, -0.13, (outL - WALL) / 2);
     if (two) part(outW, 0.5, WALL * 0.8, 0, -0.08, 0);
 
-    const floor = new Mesh(new PlaneGeometry(60, 60), new ShadowMaterial({ opacity: 0.26 }));
+    const floor = new Mesh(new PlaneGeometry(60, 60), new ShadowMaterial({ opacity: this.room.shadow }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.36;
     floor.receiveShadow = true;
     this.body.add(floor);
+
+    // The pool of light the whole instrument sits in.
+    this.halo = glowPlane(outW * 1.55, outL * (two ? 1.35 : 1.6), softOval());
+    this.halo.position.y = -0.35;
+    this.body.add(this.halo);
+    for (let row = 0; row < rows; row++) {
+      const z = -length / 2 + row * rowPitch;
+      const band = (d: number, y: number, at: number, power: number, map: Texture | null) => {
+        const mesh = glowPlane(width + 0.1, d, map, cols * 6);
+        mesh.position.set(0, y, at);
+        this.body.add(mesh);
+        this.bands.push({ mesh, first: two && row === 0 ? 4 : 0, power });
+      };
+      band(depth + 0.34, -0.03, z + depth / 2, 1, null);
+      band(0.5, two && row === 0 ? 0.18 : 0.08, z + depth + 0.12, 0.5, softSeam());
+    }
 
     const shape = new RoundedBoxGeometry(W, H, depth, 6, 0.13);
     dish(shape, depth);
@@ -122,7 +183,7 @@ export class KeyScene {
       const pivot = new Group();
       const z = -length / 2 + row * rowPitch;
       pivot.position.set((i % cols) * (W + GAP) - width / 2 + W / 2, 0.32, z);
-      const cap = new Mesh(shape, new MeshStandardMaterial({ color: WHITE, roughness: 0.34, emissive: ORANGE, emissiveIntensity: 0 }));
+      const cap = new Mesh(shape, new MeshStandardMaterial({ color: this.keyColor, roughness: 0.3, emissive: this.lightColor, emissiveIntensity: 0 }));
       cap.position.set(0, 0, depth / 2);
       cap.castShadow = cap.receiveShadow = true;
       const label = new Mesh(new PlaneGeometry(0.8, 0.8), new MeshBasicMaterial({ transparent: true, toneMapped: false, depthWrite: false }));
@@ -130,7 +191,7 @@ export class KeyScene {
       label.position.set(0, H / 2 + 0.004, depth - 0.62);
       pivot.add(cap, label);
       this.body.add(pivot);
-      this.keys.push({ pivot, cap, label, row, angle: 0, speed: 0, target: 0, glow: 0 });
+      this.keys.push({ pivot, cap, label, row, angle: 0, speed: 0, target: 0, glow: 0, light: 0 });
     }
     this.paintLabels();
   }
@@ -181,11 +242,11 @@ export class KeyScene {
       const g = c.getContext("2d")!;
       const font = getComputedStyle(document.body).fontFamily;
       g.textAlign = "center";
-      g.fillStyle = "#1c2321";
+      g.fillStyle = "#1b1a18";
       g.font = `600 92px ${font}`;
       g.fillText(name, 96, 92);
       g.font = `500 46px ${font}`;
-      g.fillStyle = "#4b5653";
+      g.fillStyle = "#565049";
       g.fillText(sol, 96, 156);
       const map = new CanvasTexture(c);
       map.colorSpace = SRGBColorSpace;
@@ -201,7 +262,11 @@ export class KeyScene {
     if (!k) return;
     k.target = velocity ? TRAVEL : 0;
     k.speed = velocity ? 2 + velocity * 5 : k.speed;
-    if (velocity) k.glow = Math.max(k.glow, 0.5);
+    if (velocity) {
+      k.glow = Math.max(k.glow, 0.5);
+      this.ripples.push({ from: index, strength: 0.35 + velocity, age: 0 });
+      if (this.ripples.length > 12) this.ripples.shift();
+    }
     this.wake();
   }
   setNext(index: number) {
@@ -225,9 +290,13 @@ export class KeyScene {
     this.raf = requestAnimationFrame(this.tick);
   };
   private tick = (now: number) => {
+    this.adapt(now - this.last);
     const dt = Math.min(0.032, (now - this.last) / 1000);
     this.last = now;
     let moving = false;
+    for (const rp of this.ripples) rp.age += dt;
+    this.ripples = this.ripples.filter((rp) => rp.age < 1.6);
+    let total = 0;
     this.keys.forEach((k, i) => {
       // A stiff, slightly under-damped spring: quick to bottom out, a small bounce on return.
       const steps = 4;
@@ -242,13 +311,67 @@ export class KeyScene {
       const pulse = this.still ? 1 : 0.86 + 0.14 * Math.sin(now / 260);
       const goal = isNext ? pulse : k.target ? 0.5 : 0;
       k.glow += (goal - k.glow) * Math.min(1, dt * (goal > k.glow ? 22 : 9));
-      k.cap.material.color.lerpColors(WHITE, ORANGE, k.glow);
-      k.cap.material.emissiveIntensity = k.glow * 0.12;
+      k.cap.material.color.lerpColors(this.keyColor, this.lightColor, k.glow);
+      k.cap.material.emissiveIntensity = k.glow * this.room.keyGlow;
+
+      let goalLight = REST + (isNext ? 0.5 : 0) + (k.target ? 0.5 : 0);
+      for (const rp of this.ripples) {
+        const reach = this.distance(rp.from, i);
+        const since = rp.age - reach / RIPPLE_SPEED;
+        if (since > 0) goalLight += rp.strength * Math.exp(-reach * 0.35 - since * 3.2);
+      }
+      k.light += (goalLight - k.light) * Math.min(1, dt * 18);
+      total += k.light;
+      if (Math.abs(goalLight - k.light) > 0.004) moving = true;
       if (Math.abs(k.target - k.angle) > 1e-4 || Math.abs(k.speed) > 1e-3 || Math.abs(goal - k.glow) > 0.004 || (isNext && !this.still)) moving = true;
     });
+    if (this.ripples.length) moving = true;
+    this.bands.forEach((b) => this.shine(b));
+    this.halo?.material.color.copy(this.lightColor).multiplyScalar((total / 8) * this.room.halo);
     this.renderer.render(this.scene, this.camera);
     this.raf = moving ? requestAnimationFrame(this.tick) : 0;
   };
+
+  private shine({ mesh, first, power }: Band) {
+    const cols = this.twoRows ? 4 : 8;
+    const colors = mesh.geometry.attributes.color as BufferAttribute;
+    const across = cols * 6 + 1;
+    const { r, g, b } = this.lightColor;
+    for (let i = 0; i < across; i++) {
+      const x = Math.min(cols - 1, Math.max(0, (i / (across - 1)) * cols - 0.5));
+      const left = Math.floor(x);
+      const t = x - left;
+      const ease = t * t * (3 - 2 * t);
+      const a = this.keys[first + left].light;
+      const next = this.keys[first + Math.min(cols - 1, left + 1)].light;
+      // Levels off as it brightens, so strong light keeps its colour instead of turning yellow.
+      const level = (1 - Math.exp(-1.1 * (a + (next - a) * ease))) * this.room.ambience * power;
+      colors.setXYZ(i, r * level, g * level, b * level);
+      colors.setXYZ(i + across, r * level, g * level, b * level);
+    }
+    colors.needsUpdate = true;
+  }
+
+  /** Steps between two keys as the light travels, across rows as well. */
+  private distance(a: number, b: number) {
+    if (!this.twoRows) return Math.abs(a - b);
+    return Math.hypot((a % 4) - (b % 4), 1.6 * (this.keys[a].row - this.keys[b].row));
+  }
+
+  /** Struggling phones get a softer picture instead of a late one. */
+  private adapt(frame: number) {
+    if (frame > 250) return; // first frame after a pause
+    this.slow = frame > 24 ? this.slow + 1 : Math.max(0, this.slow - 0.5);
+    if (this.slow < 18) return;
+    this.slow = 0;
+    if (this.sharpness > 1) {
+      this.sharpness = Math.max(1, Math.min(devicePixelRatio, this.sharpness) - 0.5);
+      this.applySize();
+    } else if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.enabled = false;
+      this.sun.castShadow = false;
+    }
+  }
 
   private clear() {
     this.body.traverse((o) => {
@@ -259,6 +382,7 @@ export class KeyScene {
     });
     this.body.clear();
     this.keys = [];
+    this.bands = [];
   }
   dispose() {
     cancelAnimationFrame(this.raf);
@@ -279,4 +403,73 @@ function dish(g: BoxGeometry, depth: number) {
     p.setY(i, p.getY(i) - 0.03 * Math.max(0, 1 - x * x) * Math.max(0, 1 - z ** 6));
   }
   g.computeVertexNormals();
+}
+
+/**
+ * A flat patch of light. It adds colour but leaves transparency alone, so it
+ * also glows over the page behind the canvas.
+ */
+function glowPlane(w: number, d: number, map: Texture | null = null, across = 1) {
+  const shape = new PlaneGeometry(w, d, across, 1);
+  if (across > 1) shape.setAttribute("color", new BufferAttribute(new Float32Array(shape.attributes.position.count * 3), 3));
+  const m = new Mesh(
+    shape,
+    new MeshBasicMaterial({
+      map, vertexColors: across > 1, transparent: true, depthWrite: false, toneMapped: false,
+      blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor,
+      blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+    }),
+  );
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+function painted(w: number, h: number, paint: (g: CanvasRenderingContext2D) => void) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  paint(c.getContext("2d")!);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+function fade(g: CanvasGradient) {
+  // Eased stops: a plain two-stop gradient leaves a visible edge.
+  for (let i = 0; i <= 10; i++) {
+    const x = i / 10;
+    const v = Math.round(255 * (1 - x) ** 2 * (1 + 2 * x));
+    g.addColorStop(x, `rgb(${v},${v},${v})`);
+  }
+  return g;
+}
+const softOval = () =>
+  painted(256, 256, (g) => {
+    g.fillStyle = fade(g.createRadialGradient(128, 128, 20, 128, 128, 128));
+    g.fillRect(0, 0, 256, 256);
+  });
+const softSeam = () =>
+  painted(4, 64, (g) => {
+    g.fillStyle = fade(g.createLinearGradient(0, 32, 0, 0));
+    g.fillRect(0, 0, 4, 32);
+    g.fillStyle = fade(g.createLinearGradient(0, 32, 0, 64));
+    g.fillRect(0, 32, 4, 32);
+  });
+/** Walnut: long wavering grain lines, drawn once. */
+function grain() {
+  const t = painted(512, 512, (g) => {
+    g.fillStyle = "#7a4826";
+    g.fillRect(0, 0, 512, 512);
+    let seed = 11;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 260; i++) {
+      const y = rand() * 512;
+      const bend = 6 + rand() * 16;
+      const phase = rand() * 6;
+      g.strokeStyle = rand() > 0.45 ? `rgba(24,11,5,${0.12 + rand() * 0.3})` : `rgba(150,92,52,${0.06 + rand() * 0.16})`;
+      g.lineWidth = 0.6 + rand() * 2.4;
+      g.beginPath();
+      for (let x = 0; x <= 512; x += 16) g.lineTo(x, y + Math.sin(x / 90 + phase + y / 60) * bend);
+      g.stroke();
+    }
+  });
+  return t;
 }
