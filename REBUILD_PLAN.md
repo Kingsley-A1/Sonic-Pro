@@ -41,6 +41,7 @@ The "Piano" tone in the live app is one triangle-wave oscillator. Measured on bo
 | Voice | An option when recording. The microphone is open only then and goes only to the file | Played through the speaker it would howl. |
 | Send a tune | The notes are packed into the link itself; it plays on the listener's own piano | No server, account or upload. Up to 500 notes. |
 | Offline | Page, code and sounds are kept after the first full load | |
+| Bad networks | Keys are drawn by the page, a small starter sound comes first, stalled downloads resume | Before this, keys took 52 seconds to appear on 2G. See `web/README.md`. |
 | Install | Offered in the Share tab, never as a pop-up | |
 
 ## Still to do, in order

@@ -29,6 +29,7 @@ export function FullPiano({ notes }: { notes: number[] | null }) {
   const view = useRef({ shown, first });
   view.current = { shown, first };
 
+  useEffect(() => instrument.drawn(), []);
   useLayoutEffect(() => {
     const el = bed.current!;
     const fit = () => setShown(Math.min(WHITES, Math.max(8, Math.round(el.clientWidth / 54))));

@@ -22,6 +22,7 @@ const LAYER_CENTRE = [0.2, 0.45, 0.7, 0.95];
 const FIRST_UNDAMPED = 90;
 const MAX_VOICES = 48;
 
+type Recording = { root: number; layer: number; buffer: AudioBuffer };
 type Voice = {
   midi: number;
   sources: AudioScheduledSourceNode[];
@@ -64,14 +65,17 @@ export class PianoEngine {
   readonly output: GainNode;
   private ctx: BaseAudioContext;
   private bus: GainNode;
+  private clip: AudioNode;
   private manifest: Manifest | null = null;
   private target: number[][] = [];
-  private notes = new Map<string, AudioBuffer>();
+  private notes: Recording[] = [];
+  /** Small stand-ins, used only until a proper recording near the same pitch arrives. */
+  private starters: Recording[] = [];
   private thuds = new Map<number, AudioBuffer>();
   private voices = new Set<Voice>();
   private held = new Set<number>();
   private pedal = false;
-  private strings: ConvolverNode;
+  private strings: ConvolverNode | null = null;
   tone: ToneId = "grand";
 
   constructor(ctx: BaseAudioContext) {
@@ -84,17 +88,24 @@ export class PianoEngine {
     room.buffer = makeRoom(ctx);
     const wet = ctx.createGain();
     wet.gain.value = 0.2;
-    this.strings = ctx.createConvolver();
-    this.strings.buffer = makeSympathy(ctx);
-    const halo = ctx.createGain();
-    halo.gain.value = 0.22;
     // Soft clip instead of a DynamicsCompressor, whose look-ahead adds latency.
     const clip = ctx.createWaveShaper();
     clip.curve = softClip();
     this.bus.connect(clip);
     this.bus.connect(room).connect(wet).connect(clip);
-    this.strings.connect(halo).connect(clip);
     clip.connect(this.output);
+    this.clip = clip;
+  }
+
+  /** Work out the open-string resonance. Takes a moment on a phone, so call it while nothing is happening. */
+  prepare() {
+    if (this.strings) return this.strings;
+    this.strings = this.ctx.createConvolver();
+    this.strings.buffer = makeSympathy(this.ctx);
+    const halo = this.ctx.createGain();
+    halo.gain.value = 0.22;
+    this.strings.connect(halo).connect(this.clip);
+    return this.strings;
   }
 
   setManifest(m: Manifest) {
@@ -102,7 +113,12 @@ export class PianoEngine {
     this.target = smoothLevels(m.levels);
   }
   addNote(root: number, layer: number, buffer: AudioBuffer) {
-    this.notes.set(`${root}-${layer}`, buffer);
+    onsetOf(buffer); // measured now, so the first strike doesn't pay for it
+    this.notes.push({ root, layer, buffer });
+  }
+  addStarter(root: number, buffer: AudioBuffer) {
+    onsetOf(buffer);
+    this.starters.push({ root, layer: 2, buffer });
   }
   addThud(root: number, buffer: AudioBuffer) {
     this.thuds.set(root, buffer);
@@ -114,8 +130,11 @@ export class PianoEngine {
   noteOn(midi: number, velocity: number, when = this.ctx.currentTime) {
     const v = clamp(velocity, 0.05, 1);
     const gain = this.ctx.createGain();
-    const patch = PATCHES[this.tone];
-    const made = patch ? this.playPatch(patch, midi, v, when, gain) : this.playString(midi, v, when, gain);
+    // Before any recording has arrived, the built-in electric piano answers. A key is never silent.
+    const waiting = !this.manifest || !(this.notes.length || this.starters.length);
+    const tone = waiting && !PATCHES[this.tone] ? "electric" : this.tone;
+    const patch = PATCHES[tone];
+    const made = patch ? this.playPatch(patch, tone, midi, v, when, gain) : this.playString(midi, v, when, gain);
     if (!made) return;
 
     // Same string struck again: the hammer stops the old vibration.
@@ -131,8 +150,8 @@ export class PianoEngine {
     if (this.voices.size > MAX_VOICES) this.steal(when);
   }
 
-  private playPatch(patch: NonNullable<(typeof PATCHES)[ToneId]>, midi: number, v: number, when: number, out: GainNode) {
-    out.gain.value = TRIM[this.tone] ?? 1;
+  private playPatch(patch: NonNullable<(typeof PATCHES)[ToneId]>, tone: ToneId, midi: number, v: number, when: number, out: GainNode) {
+    out.gain.value = TRIM[tone] ?? 1;
     const { sources, release } = patch(this.ctx, 440 * 2 ** ((midi - 69) / 12), v, when, out);
     for (const s of sources) {
       s.start(when);
@@ -183,8 +202,8 @@ export class PianoEngine {
     if (this.pedal === down) return;
     this.pedal = down;
     // Connected only while the pedal is down, so it costs nothing the rest of the time.
-    if (down) return void this.bus.connect(this.strings);
-    this.bus.disconnect(this.strings);
+    if (down) return void this.bus.connect(this.prepare());
+    this.bus.disconnect(this.prepare());
     for (const v of this.voices) {
       if (!this.held.has(v.midi) && !v.released && v.release !== null) this.damp(v, when, v.release);
     }
@@ -234,12 +253,16 @@ export class PianoEngine {
 
   /** Best loaded recording: nearest pitch, then the strike just above this one, which can be softened to fit. */
   private pick(midi: number, v: number) {
-    let best: { root: number; layer: number; buffer: AudioBuffer } | null = null;
+    let best: Recording | null = null;
     let cost = Infinity;
-    for (const [id, buffer] of this.notes) {
-      const [root, layer] = id.split("-").map(Number);
-      const c = Math.abs(root - midi) + layerCost(LAYER_CENTRE[layer] - v);
-      if (c < cost) [best, cost] = [{ root, layer, buffer }, c];
+    for (const n of this.notes) {
+      const c = Math.abs(n.root - midi) + layerCost(LAYER_CENTRE[n.layer] - v);
+      if (c < cost) [best, cost] = [n, c];
+    }
+    if (best && Math.abs(best.root - midi) <= 3) return best;
+    for (const n of this.starters) {
+      const c = Math.abs(n.root - midi) + 1;
+      if (c < cost) [best, cost] = [n, c];
     }
     return best;
   }

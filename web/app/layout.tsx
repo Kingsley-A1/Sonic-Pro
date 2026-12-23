@@ -25,6 +25,11 @@ const restoreRoom = `try{var r=localStorage.getItem("sonic-piano:room");if(r)doc
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-room="starlight" suppressHydrationWarning>
+      <head>
+        {/* The first sound starts downloading with the page instead of after its code, but gives way to that code. */}
+        <link rel="preload" href="/samples/v1/starter.mp3" as="fetch" crossOrigin="anonymous" fetchPriority="low" />
+        <link rel="preload" href="/samples/v1/manifest.json" as="fetch" crossOrigin="anonymous" />
+      </head>
       <body>
         <script dangerouslySetInnerHTML={{ __html: restoreRoom }} />
         {children}

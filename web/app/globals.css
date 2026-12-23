@@ -70,16 +70,36 @@ h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; white-space: no
 /* Two lines are always reserved, so tips never push the keys around. */
 .message { display: grid; gap: 6px; justify-items: center; align-content: center; text-align: center; height: 62px; }
 .message p { font-size: 17px; text-wrap: balance; }
+/* Shown only if the wait is long enough to notice. */
+.late { animation: arrive 0.3s 0.9s backwards; }
 .link { border: 0; padding: 4px; background: none; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: 650; color: var(--ink); }
 .quiet { font-weight: 500; font-size: 15px; color: var(--ink-soft); }
 .meter { width: min(260px, 60%); height: 3px; border-radius: 2px; overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 2px; background: var(--light); transform-origin: left; transition: transform 0.2s; }
 
 .stage { position: relative; min-height: 0; }
-.eight { margin-inline: calc(-1 * var(--side)); }
-.eight canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; mask-image: linear-gradient(transparent, #000 5%, #000 96%, transparent); }
-.plain-keys { height: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 16px; }
-.plain-keys button { border: 1px solid var(--line); border-radius: 12px; background: #f1ebe2; color: #1b1a18; }
+.eight { margin-inline: calc(-1 * var(--side)); touch-action: none; container-type: size; }
+.eight canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; mask-image: linear-gradient(transparent, #000 5%, #000 96%, transparent); }
+.eight[data-3d] canvas { opacity: 1; transition: opacity 0.35s; }
+/* Drawn by the page itself, in the place the 3D keys will take. */
+.flat {
+  position: absolute; inset: 0; margin: auto; width: 91cqw; height: min(75cqh, 112cqw);
+  display: grid; grid-template: 1fr 1fr / repeat(4, 1fr); gap: 5px; padding: 6px 6px 18px;
+  border-radius: 10px; background: linear-gradient(var(--case), var(--case-deep)); box-shadow: 0 0 70px -6px var(--warmth);
+}
+.flat > div {
+  position: relative; display: grid; align-content: end; justify-items: center; padding-bottom: 17%;
+  border-radius: 9px; background: #f1e8da; color: #1b1a18; box-shadow: inset 0 -10px 0 #cfc7ba, 0 5px 0 var(--light);
+}
+.flat > div:nth-child(-n + 4) { grid-row: 2; }
+.flat b { font-size: 27px; font-weight: 600; line-height: 1.1; }
+.flat span { font-size: 15px; color: #565049; }
+.flat .next { background: var(--light); }
+.flat .down { background: color-mix(in srgb, #f1e8da, var(--light) 60%); translate: 0 4px; box-shadow: inset 0 -5px 0 #cfc7ba, 0 1px 0 var(--light); }
+@container (min-aspect-ratio: 1.15) {
+  .flat { grid-template: 1fr / repeat(8, 1fr); width: min(88cqw, 230cqh); height: min(84cqh, 40cqw); }
+  .flat > div:nth-child(-n + 4) { grid-row: auto; }
+}
 
 .controls { display: grid; gap: 8px; min-width: 0; }
 .panel { order: -1; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--side)); padding: 3px var(--side); }

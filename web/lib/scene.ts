@@ -87,6 +87,9 @@ export class KeyScene {
     this.dress();
   }
 
+  /** Called when even the plainest picture is under about 22 frames a second. */
+  onTooSlow = () => {};
+
   setRoom(room: Room) {
     if (room === this.room) return;
     this.room = room;
@@ -277,14 +280,24 @@ export class KeyScene {
   /** Which key is under a point, and how near its front edge (0 back, 1 front). */
   hit(x: number, y: number): { index: number; front: number } | null {
     this.ray.setFromCamera(new Vector2(x, y), this.camera);
-    const [hit] = this.ray.intersectObjects(this.keys.map((k) => k.cap));
-    if (!hit) return null;
-    const index = this.keys.findIndex((k) => k.cap === hit.object);
-    const z = hit.object.worldToLocal(hit.point.clone()).z;
-    return { index, front: Math.min(1, Math.max(0, z / this.depth + 0.5)) };
+    // Where the finger meets the level of the key tops. Plain arithmetic, so the sound never waits for it.
+    const { origin, direction } = this.ray.ray;
+    const t = (0.32 + H / 2 - origin.y) / direction.y;
+    const cols = this.twoRows ? 4 : 8;
+    const rows = 8 / cols;
+    const pitch = this.depth + WALL;
+    const across = (origin.x + t * direction.x) / (W + GAP) + cols / 2;
+    // Gaps and front edges belong to the nearest key: a finger on the seam should still play.
+    const along = (origin.z + t * direction.z + (rows * pitch - WALL) / 2) / pitch;
+    if (across < 0 || across >= cols || along < -0.03 || along >= rows) return null;
+    const row = Math.max(0, Math.floor(along));
+    const index = Math.floor(across) + (this.twoRows && row === 0 ? 4 : 0);
+    return { index, front: Math.min(1, Math.max(0, ((along - row) * pitch) / this.depth)) };
   }
 
+  private awake = 0;
   private wake = () => {
+    this.awake = performance.now();
     if (this.raf) return;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.tick);
@@ -294,6 +307,8 @@ export class KeyScene {
     const dt = Math.min(0.032, (now - this.last) / 1000);
     this.last = now;
     let moving = false;
+    // The next key breathes for a few seconds, then holds a steady light so the screen can rest.
+    const breathing = !this.still && now - this.awake < 6000;
     for (const rp of this.ripples) rp.age += dt;
     this.ripples = this.ripples.filter((rp) => rp.age < 1.6);
     let total = 0;
@@ -308,7 +323,7 @@ export class KeyScene {
       k.pivot.rotation.x = k.angle;
 
       const isNext = i === this.next;
-      const pulse = this.still ? 1 : 0.86 + 0.14 * Math.sin(now / 260);
+      const pulse = breathing ? 0.86 + 0.14 * Math.sin(now / 260) : 1;
       const goal = isNext ? pulse : k.target ? 0.5 : 0;
       k.glow += (goal - k.glow) * Math.min(1, dt * (goal > k.glow ? 22 : 9));
       k.cap.material.color.lerpColors(this.keyColor, this.lightColor, k.glow);
@@ -323,7 +338,7 @@ export class KeyScene {
       k.light += (goalLight - k.light) * Math.min(1, dt * 18);
       total += k.light;
       if (Math.abs(goalLight - k.light) > 0.004) moving = true;
-      if (Math.abs(k.target - k.angle) > 1e-4 || Math.abs(k.speed) > 1e-3 || Math.abs(goal - k.glow) > 0.004 || (isNext && !this.still)) moving = true;
+      if (Math.abs(k.target - k.angle) > 1e-4 || Math.abs(k.speed) > 1e-3 || Math.abs(goal - k.glow) > 0.004 || (isNext && breathing)) moving = true;
     });
     if (this.ripples.length) moving = true;
     this.bands.forEach((b) => this.shine(b));
@@ -370,7 +385,7 @@ export class KeyScene {
     } else if (this.renderer.shadowMap.enabled) {
       this.renderer.shadowMap.enabled = false;
       this.sun.castShadow = false;
-    }
+    } else if (frame > 45) setTimeout(() => this.onTooSlow());
   }
 
   private clear() {

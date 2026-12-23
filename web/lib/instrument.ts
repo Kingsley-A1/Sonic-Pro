@@ -4,7 +4,7 @@
  * Notes never pass through React state, so a render can't delay a sound.
  */
 import { PianoEngine } from "./engine.ts";
-import { chooseLayers, loadPiano } from "./loader.ts";
+import { Patience, loadPiano } from "./loader.ts";
 import { ALL_TIPS, nextTip, type Did, type Tip } from "./coach.ts";
 import { MAX_SECONDS, Recorder, toFile, type MicProblem } from "./recorder.ts";
 import type { Song } from "./songs.ts";
@@ -18,7 +18,10 @@ export type InstrumentEvent =
   | { type: "off"; midi: number }
   | { type: "guide"; midi: number | null };
 export type Status = {
-  load: "idle" | "loading" | "ready" | "failed";
+  /** Ready once every key has a piano sound. Better recordings keep arriving after that. */
+  load: "idle" | "loading" | "ready";
+  /** The network has stopped answering; still trying. */
+  stuck: boolean;
   progress: number;
   missing: number;
   song: Song | null;
@@ -36,7 +39,6 @@ export type Status = {
   tip: Tip | null;
 };
 
-const PLAYABLE_AFTER = 10;
 const LEFT_HAND = 0.3;
 /** Notes are handed to the audio clock this far ahead, so a busy screen can't make the rhythm stumble. */
 const AHEAD = 0.09;
@@ -44,7 +46,7 @@ const TIPS_KEY = "sonic-piano:tips";
 
 class Instrument {
   status: Status = {
-    load: "idle", progress: 0, missing: 0, song: null, step: 0,
+    load: "idle", stuck: false, progress: 0, missing: 0, song: null, step: 0,
     listening: false, finished: false, pedal: false, midi: null,
     tone: "grand", recording: "off", recordingSince: 0, take: null, micProblem: null, playingTune: false, tip: null,
   };
@@ -53,6 +55,13 @@ class Instrument {
   private limit: ReturnType<typeof setTimeout> | undefined;
   private done = new Set<Did>();
   private presses = 0;
+  private patience = new Patience((stuck) => this.set({ stuck }));
+  /** Call when the keys are fully drawn: the sounds wait their turn behind the screen. */
+  drawn = () => {};
+  private screen = new Promise<void>((ok) => (this.drawn = ok));
+  private sounding = () => {};
+  private starter = new Promise<void>((ok) => (this.sounding = ok));
+  private lastPress = 0;
   private ctx: AudioContext | null = null;
   private engine: PianoEngine | null = null;
   private listeners = new Set<(e: InstrumentEvent) => void>();
@@ -76,28 +85,49 @@ class Instrument {
     this.watchers.forEach((fn) => fn());
   }
 
-  async load() {
-    if (this.status.load === "loading" || this.status.load === "ready") return;
-    this.set({ load: "loading", progress: 0, missing: 0 });
+  load() {
+    if (this.status.load !== "idle") return;
+    this.set({ load: "loading" });
     this.recallTips();
     // iOS: play even when the ring switch is on silent, like any music app.
     const nav = navigator as Navigator & { audioSession?: { type: string } };
     if (nav.audioSession) nav.audioSession.type = "playback";
-    this.ctx ??= new AudioContext({ latencyHint: "interactive" });
-    if (!this.engine) {
-      this.engine = new PianoEngine(this.ctx);
-      this.engine.output.connect(this.ctx.destination);
-    }
-    try {
-      await loadPiano(this.engine, this.ctx, chooseLayers(), (done, total, failed) => {
-        const playable = done - failed >= PLAYABLE_AFTER;
-        this.set({ progress: done / total, missing: failed, load: playable ? "ready" : "loading" });
-      });
-      if ((this.status.load as Status["load"]) !== "ready") this.set({ load: "failed" });
-    } catch {
-      this.set({ load: "failed" });
-    }
+    const ctx = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
+    const engine = (this.engine = new PianoEngine(ctx));
+    engine.tone = this.status.tone;
+    engine.output.connect(ctx.destination);
+    document.addEventListener("visibilitychange", this.onVisibility);
+    const idle = globalThis.requestIdleCallback ?? ((fn: () => void) => setTimeout(fn, 1500));
+    void loadPiano(engine, ctx, this.patience, {
+      screen: Promise.race([this.screen, new Promise((ok) => setTimeout(ok, 20_000))]),
+      onStarter: () => {
+        this.set({ load: "ready" });
+        this.sounding();
+        idle(() => engine.prepare());
+      },
+      onProgress: (done, total, missing) => {
+        // Nothing on screen shows the steps in between, so don't redraw for them.
+        if (done === total) this.set({ load: "ready", progress: 1, missing });
+      },
+    }).catch(() => {});
   }
+  /** A good moment for heavy work: the first sound has arrived and nobody is mid-phrase. Never waits for long. */
+  async lull() {
+    const pause = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+    await Promise.race([this.starter, pause(4000)]);
+    for (let i = 0; i < 20 && performance.now() - this.lastPress < 700 && this.lastPress; i++) await pause(300);
+  }
+  retry = () => this.patience.hurry();
+
+  /** Out of sight: let go of every key and rest the audio, which otherwise drains the battery. */
+  private onVisibility = () => {
+    const { recording, listening, playingTune } = this.status;
+    if (!document.hidden) return this.unlock();
+    if (recording !== "off" || listening || playingTune) return;
+    this.engine?.allOff();
+    if (this.status.pedal) this.set({ pedal: false });
+    setTimeout(() => document.hidden && this.status.recording === "off" && void this.ctx?.suspend(), 400);
+  };
 
   /** Browsers keep audio off until the visitor touches the page. */
   unlock = () => {
@@ -109,6 +139,7 @@ class Instrument {
     this.unlock();
     for (const n of chord ?? [midi]) this.sound(n, n === midi ? velocity : velocity * 0.75);
     this.presses++;
+    this.lastPress = performance.now();
     if (velocity > 0.75) this.did("loud");
     this.did("play");
     this.emit({ type: "on", midi, velocity });

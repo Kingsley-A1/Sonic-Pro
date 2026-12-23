@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { instrument } from "@/lib/instrument";
 
 export type Hit = { midi: number; velocity: number };
@@ -9,6 +9,9 @@ export function usePointers(
   hitTest: (x: number, y: number) => Hit | null,
   chordFor?: (midi: number) => number[] | undefined,
 ) {
+  // Read through a ref, so changing the keys never drops a finger that is already down.
+  const latest = useRef({ hitTest, chordFor });
+  latest.current = { hitTest, chordFor };
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -19,13 +22,13 @@ export function usePointers(
       if (h) instrument.release(h.midi, h.chord);
     };
     const move = (e: PointerEvent) => {
-      const hit = hitTest(e.clientX, e.clientY);
+      const hit = latest.current.hitTest(e.clientX, e.clientY);
       const now = held.get(e.pointerId);
       if (hit?.midi === now?.midi) return;
       lift(e.pointerId);
       if (!hit) return void held.set(e.pointerId, null);
       if (now && ++slid === 3) instrument.did("slide");
-      const chord = chordFor?.(hit.midi);
+      const chord = latest.current.chordFor?.(hit.midi);
       held.set(e.pointerId, { midi: hit.midi, chord });
       instrument.press(hit.midi, hit.velocity, chord);
     };
@@ -57,5 +60,5 @@ export function usePointers(
       el.removeEventListener("contextmenu", stop);
       el.removeEventListener("touchstart", stop);
     };
-  }, [ref, hitTest, chordFor]);
+  }, [ref]);
 }

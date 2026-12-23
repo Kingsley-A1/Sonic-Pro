@@ -1,8 +1,7 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { SERVER_STATUS, getApp, install, keepForOffline, startApp, watchApp } from "@/lib/app";
+import { SERVER_STATUS, getApp, install, keepApp, keepForOffline, startApp, watchApp } from "@/lib/app";
 import { instrument, type Status } from "@/lib/instrument";
 import { NOTE_NAMES, SCALES, chordOn, eightNotes, fullName, type ScaleName } from "@/lib/music";
 import { ROOMS, type Room } from "@/lib/rooms";
@@ -10,13 +9,12 @@ import { shareLink, type Shared } from "@/lib/share";
 import { SONGS } from "@/lib/songs";
 import { decodeTune, type Tune } from "@/lib/tape";
 import { TONES } from "@/lib/tones";
+import { EightKeys } from "./EightKeys";
 import { FullPiano } from "./FullPiano";
 import { Icon, type IconName } from "./Icon";
 import { RecordPanel } from "./RecordPanel";
 import { Sky } from "./Sky";
 import { useComputerKeys } from "./useComputerKeys";
-
-const EightKeys = dynamic(() => import("./EightKeys"), { ssr: false, loading: () => <div className="stage" /> });
 
 type Mode = "eight" | "full";
 type Tab = IconName;
@@ -54,7 +52,7 @@ export function Piano() {
   const allLoaded = status.progress === 1 && status.missing === 0;
 
   useEffect(() => {
-    void instrument.load();
+    instrument.load();
     startApp();
     setCanMidi("requestMIDIAccess" in navigator);
     const saved = ROOMS.find((r) => r.id === document.documentElement.dataset.room);
@@ -75,6 +73,9 @@ export function Piano() {
       removeEventListener("hashchange", openLink);
     };
   }, []);
+  useEffect(() => {
+    if (status.load === "ready") keepApp();
+  }, [status.load]);
   useEffect(() => {
     if (allLoaded) void keepForOffline();
   }, [allLoaded]);
@@ -257,11 +258,8 @@ function Message({ status: s, said, gift, onAct }: MessageProps) {
   let text = "";
   let action: [string, () => void] | null = null;
   let skip = false;
-  if (s.load === "failed") {
-    text = "The piano sounds didn’t download. Check your connection.";
-    action = ["Try again", () => void instrument.load()];
-  } else if (s.load !== "ready") text = `Tuning the piano… ${Math.round(s.progress * 100)}%`;
-  else if (said) text = said;
+  let late = false;
+  if (said) text = said;
   else if (s.micProblem === "blocked") text = "The microphone is blocked. Allow it in your browser’s site settings, or record without your voice.";
   else if (s.micProblem) text = "No microphone found. You can still record the piano.";
   else if (s.playingTune) {
@@ -275,6 +273,12 @@ function Message({ status: s, said, gift, onAct }: MessageProps) {
   else if (gift) {
     text = "Someone played this for you.";
     action = ["Listen", () => void instrument.playTune(gift)];
+  } else if (s.load !== "ready" && s.stuck) {
+    text = "No connection yet. Play this electric piano while the grand waits.";
+    action = ["Try again", instrument.retry];
+  } else if (s.load !== "ready") {
+    text = "The grand piano is on its way. Play while you wait.";
+    late = true;
   } else if (s.midi) text = s.midi;
   else if (s.progress === 1 && s.missing > 0) text = "Some sounds didn’t download, so a few notes will be less exact.";
   else if (s.tip) {
@@ -284,10 +288,10 @@ function Message({ status: s, said, gift, onAct }: MessageProps) {
     if (what && label) action = [label, () => onAct(what)];
   }
 
-  const share = s.song ? s.step / s.song.steps.length : s.load === "loading" ? s.progress : 0;
+  const share = s.song ? s.step / s.song.steps.length : 0;
   return (
     <div className="message">
-      <p role="status">
+      <p role="status" className={late ? "late" : undefined}>
         {text}{" "}
         {action && <button className="link" onClick={action[1]}>{action[0]}</button>}
         {skip && <button className="link quiet" onClick={() => instrument.skipTips()}>Hide tips</button>}

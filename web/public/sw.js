@@ -1,6 +1,7 @@
 // Sonic Piano service worker: play with no connection.
 //
-// Page: newest copy when online, kept copy when offline or slow.
+// Page: the kept copy, at once, on any network. A newer version is fetched
+// quietly and used from the next visit, once all of its files are here.
 // Built files and sounds: never change under the same address, so kept copy first.
 const APP = "sonic-piano-app-1";
 const SOUNDS = "sonic-piano-sounds-v1";
@@ -9,7 +10,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(APP)
-      .then((c) => c.addAll(["/", "/manifest.webmanifest", "/icons/192.png", "/icons/512.png"]))
+      .then((c) => c.addAll(["/", "/manifest.webmanifest", "/icons/192.png"]))
       .then(() => self.skipWaiting()),
   );
 });
@@ -35,23 +36,28 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== location.origin) return;
-  if (request.mode === "navigate") event.respondWith(page(request));
+  if (request.mode === "navigate") event.respondWith(page(event));
   else if (forever(url.pathname)) event.respondWith(kept(request, url.pathname));
 });
 
-async function page(request) {
+async function page(event) {
   const cache = await caches.open(APP);
-  const fresh = fetch(request).then((r) => {
-    if (r.ok && new URL(request.url).pathname === "/") cache.put("/", r.clone());
-    return r;
-  });
-  fresh.catch(() => {});
-  const slow = new Promise((ok) => setTimeout(ok, 3000)).then(() => cache.match("/"));
-  try {
-    return (await Promise.race([fresh, slow])) || (await fresh);
-  } catch {
-    return (await cache.match("/")) || Response.error();
-  }
+  const hit = await cache.match("/");
+  if (!hit || new URL(event.request.url).pathname !== "/") return fetch(event.request);
+  event.waitUntil(refresh(cache, hit.clone()).catch(() => {}));
+  return hit;
+}
+
+const builtFiles = (html) => [...new Set(html.match(/\/_next\/static\/[^"'\\\s)<>]+/g) ?? [])];
+
+async function refresh(cache, old) {
+  const fresh = await fetch("/", { cache: "no-cache" });
+  if (!fresh.ok) return;
+  const html = await fresh.clone().text();
+  if (html === (await old.text())) return;
+  // All or nothing: a page must never be kept without the files it needs.
+  await Promise.all(builtFiles(html).map(async (u) => (await cache.match(u)) || cache.add(u)));
+  await cache.put("/", fresh);
 }
 
 async function kept(request, path) {
@@ -75,8 +81,9 @@ self.addEventListener("message", (event) => {
         }
         // Drop files left over from earlier versions of the app.
         const app = await caches.open(APP);
+        const next = builtFiles(await (await app.match("/")).text()).map((u) => new URL(u, location.origin).href);
         for (const r of await app.keys()) {
-          if (new URL(r.url).pathname.startsWith("/_next/") && !urls.includes(r.url)) await app.delete(r);
+          if (new URL(r.url).pathname.startsWith("/_next/") && !urls.includes(r.url) && !next.includes(r.url)) await app.delete(r);
         }
         event.ports[0]?.postMessage("kept");
       } catch {

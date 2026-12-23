@@ -31,7 +31,13 @@ export function startApp() {
   const apple = /iPhone|iPad|iPod/.test(nav.userAgent) || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
   if (nav.standalone || matchMedia("(display-mode: standalone)").matches) set({ install: "installed" });
   else if (apple) set({ install: "ios" });
-  if (process.env.NODE_ENV === "production" && "serviceWorker" in nav) nav.serviceWorker.register("/sw.js").catch(() => {});
+  performance.setResourceTimingBufferSize(600); // the list of files to keep comes from here
+}
+
+/** Keep the app itself for next time. Waits until the piano can be played, so it never slows a first visit. */
+export function keepApp() {
+  if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").then(() => keep(false)).catch(() => {});
 }
 
 export async function install() {
@@ -43,11 +49,13 @@ export async function install() {
 }
 
 /** Once every sound has arrived, ask the service worker to keep all that this page used. */
-export async function keepForOffline() {
+export const keepForOffline = () => keep(true);
+
+async function keep(everything: boolean) {
   if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
   const { active } = await navigator.serviceWorker.ready;
   const urls = performance.getEntriesByType("resource").map((r) => r.name).filter((u) => u.startsWith(location.origin));
   const channel = new MessageChannel();
-  channel.port1.onmessage = (e) => set({ offline: e.data === "kept" });
+  channel.port1.onmessage = (e) => everything && set({ offline: e.data === "kept" });
   active?.postMessage({ type: "keep", urls: [...new Set(urls)] }, [channel.port2]);
 }

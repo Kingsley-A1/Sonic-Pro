@@ -29,3 +29,17 @@ Notes go straight from the touch handler to the audio engine. Don't route them t
 `tools/prepare-samples.py` rebuilds `public/samples/v1`. If the files change, use a new folder (`v2`), because browsers cache them for a year.
 
 Piano recordings: Salamander Grand Piano V3 by Alexander Holm, CC BY 3.0. See `public/samples/v1/CREDITS.txt`.
+
+## Speed on bad networks
+
+The order things arrive in is deliberate:
+
+1. The page, with flat keys already drawn in it.
+2. The code. Keys can be played from here on. Until a recording arrives, the built-in electric piano answers, so a key is never silent.
+3. `starter.mp3` (138 KB): eleven short notes covering the whole keyboard. Rebuild it with `scripts/make-starter.py`.
+4. The 3D keys, which replace the flat ones.
+5. The full recordings, middle of the keyboard first.
+
+Downloads that stall for 12 seconds are dropped and retried, and retried at once when the network returns. How much to download is decided in `choosePlan` (`lib/loader.ts`): 2.7 MB on 2G or data saver, about 5.5 MB on most phones, 11 MB on computers and on Android phones with 8 GB of memory on Wi-Fi.
+
+After the first visit the page opens from the phone itself. New versions download in the background and appear on the visit after that.
