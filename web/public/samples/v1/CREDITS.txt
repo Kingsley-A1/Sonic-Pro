@@ -1,0 +1,5 @@
+Piano recordings: Salamander Grand Piano V3 by Alexander Holm (a Yamaha C5 grand).
+Licensed under Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
+Source: https://archive.org/details/SalamanderGrandPianoV3
+OGG packaging: https://github.com/darosh/samples-piano
+Changes: 4 of 16 strike strengths used; trimmed, faded and re-encoded as MP3.

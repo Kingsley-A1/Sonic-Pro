@@ -1,3 +1,5 @@
+> Superseded by [REBUILD_PLAN.md](REBUILD_PLAN.md) on 23 December 2026. Kept for history.
+
 # 🎹 KING SONIC PRO - Real Piano Audio & Visual Playback Plan
 
 > **Project:** KING SON♪C Pro - Premium Web Synthesizer  
