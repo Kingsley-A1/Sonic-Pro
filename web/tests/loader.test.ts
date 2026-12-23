@@ -56,6 +56,19 @@ test("a failure is retried, and the player is told when it clears", async () => 
   );
 });
 
+test("a refusal from the host's bot check is retried, not taken as final", async () => {
+  let asked = 0;
+  await served(
+    (_, res) => void res.writeHead(++asked < 2 ? 403 : 200).end("ok"),
+    async (url) => {
+      const patience = new Patience(() => {});
+      const got = patience.until(() => download(url));
+      setTimeout(() => patience.hurry(), 100);
+      assert.equal((await got).byteLength, 2);
+    },
+  );
+});
+
 test("a file that doesn't exist is not asked for again", async () => {
   let asked = 0;
   await served(

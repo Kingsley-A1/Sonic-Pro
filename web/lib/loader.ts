@@ -66,7 +66,7 @@ export async function download(url: string, stall = STALL): Promise<ArrayBuffer>
   let timer = setTimeout(() => stop.abort(), stall);
   try {
     const r = await fetch(url, { signal: stop.signal });
-    if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) throw new Gone(url);
+    if (r.status === 404 || r.status === 410) throw new Gone(url); // any other refusal may pass
     if (!r.ok || !r.body) throw new Error(`${r.status} ${url}`);
     const parts: Uint8Array<ArrayBuffer>[] = [];
     const reader = r.body.getReader();
