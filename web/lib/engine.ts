@@ -10,8 +10,10 @@
  *  - a held note keeps dying away by itself; nothing sustains forever
  *  - letting go drops a felt damper (fast in the treble, slower in the bass)
  *  - the top strings have no dampers, as on a real grand
- *  - the pedal holds the dampers up
+ *  - the pedal holds the dampers up, and the open strings ring in sympathy
  */
+import { PATCHES, TRIM, type ToneId } from "./tones.ts";
+
 export type Manifest = { roots: number[]; levels: number[][] };
 
 export const LAYER_COUNT = 4;
@@ -22,11 +24,14 @@ const MAX_VOICES = 48;
 
 type Voice = {
   midi: number;
-  src: AudioBufferSourceNode;
+  sources: AudioScheduledSourceNode[];
   gain: GainNode;
   start: number;
   level: number;
   released: boolean;
+  /** Fade time once the key is let go; null for strings that have no damper. */
+  release: number | null;
+  struck: boolean;
 };
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -66,6 +71,8 @@ export class PianoEngine {
   private voices = new Set<Voice>();
   private held = new Set<number>();
   private pedal = false;
+  private strings: ConvolverNode;
+  tone: ToneId = "grand";
 
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
@@ -76,12 +83,17 @@ export class PianoEngine {
     const room = ctx.createConvolver();
     room.buffer = makeRoom(ctx);
     const wet = ctx.createGain();
-    wet.gain.value = 0.16;
+    wet.gain.value = 0.2;
+    this.strings = ctx.createConvolver();
+    this.strings.buffer = makeSympathy(ctx);
+    const halo = ctx.createGain();
+    halo.gain.value = 0.22;
     // Soft clip instead of a DynamicsCompressor, whose look-ahead adds latency.
     const clip = ctx.createWaveShaper();
     clip.curve = softClip();
     this.bus.connect(clip);
     this.bus.connect(room).connect(wet).connect(clip);
+    this.strings.connect(halo).connect(clip);
     clip.connect(this.output);
   }
 
@@ -100,30 +112,18 @@ export class PianoEngine {
   }
 
   noteOn(midi: number, velocity: number, when = this.ctx.currentTime) {
-    const m = this.manifest;
-    if (!m) return;
     const v = clamp(velocity, 0.05, 1);
-    const pick = this.pick(midi, v);
-    if (!pick) return;
+    const gain = this.ctx.createGain();
+    const patch = PATCHES[this.tone];
+    const made = patch ? this.playPatch(patch, midi, v, when, gain) : this.playString(midi, v, when, gain);
+    if (!made) return;
 
     // Same string struck again: the hammer stops the old vibration.
-    for (const voice of this.voices) if (voice.midi === midi) this.damp(voice, when, 0.035);
+    for (const old of this.voices) if (old.midi === midi) this.damp(old, when, 0.035);
     this.held.add(midi);
-
-    const { ctx } = this;
-    const i = nearestIndex(m.roots, midi);
-    const level = levelAt(this.target[i], v);
-    const recorded = m.levels[nearestIndex(m.roots, pick.root)][pick.layer];
-    const gain = ctx.createGain();
-    gain.gain.value = dbToGain(level - recorded);
-    const src = ctx.createBufferSource();
-    src.buffer = pick.buffer;
-    src.playbackRate.value = 2 ** ((midi - pick.root) / 12);
-    src.connect(gain).connect(this.bus);
-    src.start(when, onsetOf(pick.buffer));
-
-    const voice: Voice = { midi, src, gain, start: when, level: dbToGain(level), released: false };
-    src.onended = () => {
+    gain.connect(this.bus);
+    const voice: Voice = { midi, gain, start: when, released: false, struck: !patch, ...made };
+    voice.sources[0].onended = () => {
       this.voices.delete(voice);
       gain.disconnect();
     };
@@ -131,27 +131,67 @@ export class PianoEngine {
     if (this.voices.size > MAX_VOICES) this.steal(when);
   }
 
+  private playPatch(patch: NonNullable<(typeof PATCHES)[ToneId]>, midi: number, v: number, when: number, out: GainNode) {
+    out.gain.value = TRIM[this.tone] ?? 1;
+    const { sources, release } = patch(this.ctx, 440 * 2 ** ((midi - 69) / 12), v, when, out);
+    for (const s of sources) {
+      s.start(when);
+      s.stop(when + 30); // nothing rings for ever, even with a stuck key
+    }
+    return { sources, release, level: 0.1 + 0.2 * v };
+  }
+
+  private playString(midi: number, strike: number, when: number, out: GainNode) {
+    const m = this.manifest;
+    const felt = this.tone === "felt";
+    // A strip of felt between hammer and string: every strike lands softer and rounder.
+    const v = felt ? 0.08 + strike * 0.45 : strike;
+    const pick = this.pick(midi, v);
+    if (!m || !pick) return null;
+    const { ctx } = this;
+    const level = levelAt(this.target[nearestIndex(m.roots, midi)], v) + (felt ? 4 : 0);
+    const recorded = m.levels[nearestIndex(m.roots, pick.root)][pick.layer];
+    out.gain.value = dbToGain(level - recorded);
+    const src = ctx.createBufferSource();
+    src.buffer = pick.buffer;
+    src.playbackRate.value = 2 ** ((midi - pick.root) / 12);
+    src.start(when, onsetOf(pick.buffer));
+
+    const f = 440 * 2 ** ((midi - 69) / 12);
+    const cutoff = felt ? Math.max(1500, f * 3) : brightness(f, LAYER_CENTRE[pick.layer] - v);
+    if (cutoff) {
+      const soften = ctx.createBiquadFilter();
+      soften.type = "lowpass";
+      soften.frequency.value = Math.min(cutoff, ctx.sampleRate * 0.45);
+      soften.Q.value = -3; // dB; gentle knee
+      src.connect(soften).connect(out);
+    } else src.connect(out);
+    return { sources: [src], release: midi >= FIRST_UNDAMPED ? null : damperTime(midi), level: dbToGain(level) };
+  }
+
   noteOff(midi: number, when = this.ctx.currentTime) {
     this.held.delete(midi);
-    if (this.pedal || midi >= FIRST_UNDAMPED) return;
+    if (this.pedal) return;
     for (const v of this.voices) {
-      if (v.midi !== midi || v.released) continue;
-      this.damp(v, Math.max(when, v.start + 0.06), damperTime(midi));
-      this.thud(midi, v, when);
+      if (v.midi !== midi || v.released || v.release === null) continue;
+      this.damp(v, Math.max(when, v.start + 0.06), v.release);
+      if (v.struck) this.thud(midi, v, when);
     }
   }
 
   setPedal(down: boolean, when = this.ctx.currentTime) {
     if (this.pedal === down) return;
     this.pedal = down;
-    if (down) return;
+    // Connected only while the pedal is down, so it costs nothing the rest of the time.
+    if (down) return void this.bus.connect(this.strings);
+    this.bus.disconnect(this.strings);
     for (const v of this.voices) {
-      if (!this.held.has(v.midi) && !v.released && v.midi < FIRST_UNDAMPED) this.damp(v, when, damperTime(v.midi));
+      if (!this.held.has(v.midi) && !v.released && v.release !== null) this.damp(v, when, v.release);
     }
   }
 
   allOff() {
-    this.pedal = false;
+    this.setPedal(false);
     this.held.clear();
     for (const v of this.voices) if (!v.released) this.damp(v, this.ctx.currentTime, 0.08);
   }
@@ -160,7 +200,7 @@ export class PianoEngine {
     if (v.released && tau > 0.04) return;
     v.released = true;
     v.gain.gain.setTargetAtTime(0, when, tau);
-    v.src.stop(when + tau * 8);
+    for (const s of v.sources) s.stop(when + tau * 8);
   }
 
   /** The quiet knock of the key and damper returning. */
@@ -172,7 +212,7 @@ export class PianoEngine {
     const src = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
     src.buffer = buffer;
-    gain.gain.value = 0.03 * Math.exp(-(when - v.start) / 3); // recorded hot; about 30 dB down is realistic
+    gain.gain.value = (this.tone === "felt" ? 0.09 : 0.03) * Math.exp(-(when - v.start) / 3); // recorded hot; about 30 dB down is realistic
     src.connect(gain).connect(this.bus);
     src.onended = () => gain.disconnect();
     src.start(when);
@@ -192,17 +232,25 @@ export class PianoEngine {
     }
   }
 
-  /** Best loaded recording for this note. Nearest pitch wins, then nearest strength. */
+  /** Best loaded recording: nearest pitch, then the strike just above this one, which can be softened to fit. */
   private pick(midi: number, v: number) {
     let best: { root: number; layer: number; buffer: AudioBuffer } | null = null;
     let cost = Infinity;
     for (const [id, buffer] of this.notes) {
       const [root, layer] = id.split("-").map(Number);
-      const c = Math.abs(root - midi) + Math.abs(LAYER_CENTRE[layer] - v);
+      const c = Math.abs(root - midi) + layerCost(LAYER_CENTRE[layer] - v);
       if (c < cost) [best, cost] = [{ root, layer, buffer }, c];
     }
     return best;
   }
+}
+
+/** Too bright can be filtered; too dull cannot be fixed. */
+const layerCost = (above: number) => (above > -0.06 ? Math.abs(above) : -above * 3) * 0.4;
+
+/** Low-pass cutoff that makes a harder recording pass for a softer strike, or null if it already fits. */
+export function brightness(f: number, above: number): number | null {
+  return above < 0.04 ? null : Math.max(f * 2, 9000 * 2 ** (-above * 6));
 }
 
 const damperTime = (midi: number) => 0.13 - 0.09 * clamp((midi - 21) / 68, 0, 1);
@@ -229,22 +277,51 @@ function onsetOf(buffer: AudioBuffer) {
   return t;
 }
 
-/** A small, warm room: decaying noise that loses its treble as it fades. Seeded, so renders repeat. */
+/** A warm wooden room: a few early echoes, then decaying noise that loses its treble. Seeded, so renders repeat. */
 function makeRoom(ctx: BaseAudioContext) {
-  const secs = 1.5;
-  const n = Math.floor(ctx.sampleRate * secs);
-  const buf = ctx.createBuffer(2, n, ctx.sampleRate);
+  const rate = ctx.sampleRate;
+  const n = Math.floor(rate * 1.9);
+  const buf = ctx.createBuffer(2, n, rate);
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
-  const pre = Math.floor(0.012 * ctx.sampleRate);
+  const echoes = [[0.011, 0.017, 0.029, 0.041], [0.013, 0.021, 0.026, 0.047]];
+  const pre = Math.floor(0.02 * rate);
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
     let lp = 0;
     for (let i = pre; i < n; i++) {
       const t = (i - pre) / (n - pre);
-      lp += (rand() - lp) * (0.45 * (1 - t) + 0.05);
-      d[i] = lp * Math.exp(-6.5 * t);
+      lp += (rand() - lp) * (0.42 * (1 - t) ** 2 + 0.04);
+      d[i] = lp * Math.min(1, t * 40) * Math.exp(-6.5 * t);
     }
+    echoes[ch].forEach((at, i) => (d[Math.floor(at * rate)] += 0.5 * 0.7 ** i));
+  }
+  return buf;
+}
+
+/** What the undamped strings answer with when the pedal is down: every string from A1 to C6, faintly ringing. */
+function makeSympathy(ctx: BaseAudioContext) {
+  const rate = ctx.sampleRate;
+  const n = Math.floor(rate * 2.2);
+  const buf = ctx.createBuffer(2, n, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let midi = 33; midi <= 84; midi++) {
+      // A decaying sine by recurrence: two multiplies a sample, so this is quick on a phone.
+      const w = (2 * Math.PI * 440 * 2 ** ((midi - 69 + (ch ? 0.02 : -0.02)) / 12)) / rate;
+      const r = Math.exp(-1 / (rate * (0.9 - (midi - 33) * 0.01)));
+      const a = 2 * r * Math.cos(w);
+      let y1 = Math.sin(w * (midi * 7 + ch * 3)) * 0.02;
+      let y2 = Math.sin(w * (midi * 7 + ch * 3 - 1)) * 0.02;
+      for (let i = 0; i < n; i++) {
+        const y = a * y1 - r * r * y2;
+        d[i] += y;
+        y2 = y1;
+        y1 = y;
+      }
+    }
+    const fade = Math.floor(rate * 0.03);
+    for (let i = 0; i < fade; i++) d[i] *= i / fade;
   }
   return buf;
 }
