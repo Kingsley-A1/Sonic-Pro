@@ -21,6 +21,7 @@ npm test && npm run typecheck && npm run build
 | `lib/recorder.ts` | Records piano and voice to a file. |
 | `lib/coach.ts` | The tips, and when each one appears. |
 | `lib/app.ts`, `public/sw.js` | Installing and playing offline (production builds only). |
+| `lib/letters.ts` | Which computer key plays which note, and the letters shown on the keys. |
 | `lib/songs.ts` | Songs as short text. Add one here; the tests check it fits the keys. |
 | `components/` | Screen layout, the 88-key view, touch and computer-key input. |
 

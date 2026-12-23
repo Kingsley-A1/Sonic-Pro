@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { levelAt, smoothLevels } from "../lib/engine.ts";
+import { REACH, baseFor, eightLetters, fullLetters } from "../lib/letters.ts";
 import { loadOrder } from "../lib/loader.ts";
 import { chordOn, eightNotes } from "../lib/music.ts";
 import { SONGS, parseNote } from "../lib/songs.ts";
@@ -55,4 +56,25 @@ test("smoothing evens out a note that sticks out", () => {
 test("the middle of the keyboard loads first", () => {
   const first = loadOrder([21, 60, 63, 66, 108], [1, 3]).slice(0, 3);
   assert.ok(first.every((j) => j.layer === 1 && j.root >= 60 && j.root <= 66));
+});
+
+test("computer letters sit where piano keys would", () => {
+  const l = fullLetters(60);
+  assert.equal(l.label(60), "A");
+  assert.equal(l.label(61), "W");
+  assert.equal(l.label(69), "H");
+  assert.equal(l.notes.get("Semicolon"), 76);
+  assert.equal(eightLetters([60, 62, 64, 65, 67, 69, 71, 72]).notes.get("Digit8"), 72);
+  assert.ok(Math.max(...fullLetters(96).notes.values()) <= 108);
+});
+
+test("every note of every song can be played from the letters", () => {
+  for (const song of SONGS) {
+    const tune = song.steps.map((s) => s.note);
+    let base = 60;
+    for (const note of tune) {
+      base = baseFor(note, tune, base);
+      assert.ok(note >= base && note <= base + REACH, song.title);
+    }
+  }
 });

@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { instrument } from "@/lib/instrument";
+import type { Letters } from "@/lib/letters";
 import { fullName, noteName, solfa } from "@/lib/music";
 import type { Room } from "@/lib/rooms";
 import type { KeyScene } from "@/lib/scene";
 import { usePointers } from "./usePointers";
 
-type Props = { keys: number[]; tonic: number; room: Room; invite: boolean; chordFor: (midi: number) => number[] | undefined };
+type Props = { keys: number[]; tonic: number; room: Room; invite: boolean; chordFor: (midi: number) => number[] | undefined; letters: Letters | null };
 
 /** Set for the rest of this visit if the phone can't draw 3D quickly enough. */
 let tooSlow = false;
@@ -31,7 +32,7 @@ async function fetchScene(gone: () => boolean) {
  * Eight keys, twice over: flat ones that arrive with the page and can be played
  * at once, and the 3D ones that take their place when they have downloaded.
  */
-export function EightKeys({ keys, tonic, room, invite, chordFor }: Props) {
+export function EightKeys({ keys, tonic, room, invite, chordFor, letters }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const flat = useRef<HTMLDivElement>(null);
@@ -77,10 +78,10 @@ export function EightKeys({ keys, tonic, room, invite, chordFor }: Props) {
 
   useEffect(() => scene?.setRoom(room), [scene, room]);
   useEffect(() => {
-    const paint = () => scene?.setLabels(keys.map((k) => [noteName(k), solfa(k, tonic)]));
+    const paint = () => scene?.setLabels(keys.map((k) => [noteName(k), solfa(k, tonic), letters?.label(k) ?? ""]));
     paint();
     if (document.fonts.status !== "loaded") void document.fonts.ready.then(paint);
-  }, [scene, keys, tonic]);
+  }, [scene, keys, tonic, letters]);
 
   useEffect(() => {
     const els = [...(flat.current?.children ?? [])];
@@ -126,6 +127,7 @@ export function EightKeys({ keys, tonic, room, invite, chordFor }: Props) {
             <div key={k}>
               <b>{noteName(k)}</b>
               <span>{solfa(k, tonic)}</span>
+              {letters && <kbd>{letters.label(k)}</kbd>}
             </div>
           ))}
         </div>

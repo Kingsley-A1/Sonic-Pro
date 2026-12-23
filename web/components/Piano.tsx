@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { SERVER_STATUS, getApp, install, keepApp, keepForOffline, startApp, watchApp } from "@/lib/app";
 import { instrument, type Status } from "@/lib/instrument";
+import { baseFor, eightLetters, fullLetters, type Letters } from "@/lib/letters";
 import { NOTE_NAMES, SCALES, chordOn, eightNotes, fullName, type ScaleName } from "@/lib/music";
 import { ROOMS, type Room } from "@/lib/rooms";
 import { shareLink, type Shared } from "@/lib/share";
@@ -48,12 +49,19 @@ export function Piano() {
   const [gift, setGift] = useState<Tune | null>(null);
   const [said, setSaid] = useState("");
   const [canMidi, setCanMidi] = useState(false);
+  /** A mouse or trackpad is the main pointer, so there is almost certainly a keyboard to play on. */
+  const [laptop, setLaptop] = useState(false);
+  /** The C that the letter A plays on the 88 keys. */
+  const [base, setBase] = useState(60);
+  /** Counts presses of Z and X, so the view follows those and nothing else. */
+  const [shifts, setShifts] = useState(0);
   const { song } = status;
   const allLoaded = status.progress === 1 && status.missing === 0;
 
   useEffect(() => {
     instrument.load();
     startApp();
+    setLaptop(matchMedia("(hover: hover) and (pointer: fine)").matches);
     setCanMidi("requestMIDIAccess" in navigator);
     const saved = ROOMS.find((r) => r.id === document.documentElement.dataset.room);
     if (saved) setRoom(saved);
@@ -95,7 +103,17 @@ export function Piano() {
     (midi: number) => (chords && !song ? chordOn(midi, tonic, scale) : undefined),
     [chords, song, tonic, scale],
   );
-  useComputerKeys(mode === "eight" ? keys : null, chordFor);
+  const letters = useMemo(() => (mode === "eight" ? eightLetters(keys) : fullLetters(base)), [mode, keys, base]);
+  const shift = (octaves: 1 | -1) => {
+    setBase((b) => Math.min(96, Math.max(24, b + 12 * octaves)));
+    setShifts((n) => n + 1);
+  };
+  useComputerKeys({ letters, chordFor, shift: mode === "full" ? shift : undefined });
+  // In a song, the letters follow the tune.
+  const nextNote = song?.steps[status.step]?.note;
+  useEffect(() => {
+    if (song && nextNote !== undefined) setBase((b) => baseFor(nextNote, song.steps.map((s) => s.note), b));
+  }, [song, nextNote]);
 
   const switchMode = (next: Mode) => {
     if (next === mode) return;
@@ -145,6 +163,7 @@ export function Piano() {
         <>
           <button className="button" aria-pressed={status.pedal} onClick={() => instrument.setPedal(!status.pedal)}>Sustain pedal</button>
           {canMidi && <button className="button" onClick={() => void instrument.connectMidi()}>Connect MIDI keyboard</button>}
+          {laptop && <p className="note"><kbd>Z</kbd> <kbd>X</kbd> change octave, <kbd>Space</kbd> holds the pedal, <kbd>Shift</kbd> plays louder</p>}
         </>
       ) : song ? (
         <p className="note">These eight keys are set for {song.title}.</p>
@@ -197,6 +216,7 @@ export function Piano() {
         status={status}
         said={said}
         gift={gift}
+        letters={laptop ? letters : null}
         onAct={(action) => {
           if (action === "song") {
             choose("ode");
@@ -206,9 +226,9 @@ export function Piano() {
       />
 
       {mode === "eight" ? (
-        <EightKeys keys={keys} tonic={song?.tonic ?? tonic} room={room} invite={status.tip?.id === "play" && !song} chordFor={chordFor} />
+        <EightKeys keys={keys} tonic={song?.tonic ?? tonic} room={room} invite={status.tip?.id === "play" && !song} chordFor={chordFor} letters={laptop ? letters : null} />
       ) : (
-        <FullPiano notes={inView} />
+        <FullPiano notes={inView} base={base} shifts={shifts} setBase={setBase} following={!!song} letters={laptop ? letters : null} />
       )}
 
       <footer className="controls">
@@ -251,14 +271,15 @@ function Tabs({ tab, setTab, recording }: { tab: Tab; setTab: (t: Tab) => void; 
   );
 }
 
-type MessageProps = { status: Status; said: string; gift: Tune | null; onAct: (action: "song" | "tone" | "record") => void };
+type MessageProps = { status: Status; said: string; gift: Tune | null; letters: Letters | null; onAct: (action: "song" | "tone" | "record") => void };
 
 /** One line that says what is happening or what to try next, and stays quiet otherwise. */
-function Message({ status: s, said, gift, onAct }: MessageProps) {
+function Message({ status: s, said, gift, letters, onAct }: MessageProps) {
   let text = "";
   let action: [string, () => void] | null = null;
   let skip = false;
   let late = false;
+  let press: string | undefined;
   if (said) text = said;
   else if (s.micProblem === "blocked") text = "The microphone is blocked. Allow it in your browser’s site settings, or record without your voice.";
   else if (s.micProblem) text = "No microphone found. You can still record the piano.";
@@ -269,7 +290,12 @@ function Message({ status: s, said, gift, onAct }: MessageProps) {
     text = `You played ${s.song.title}.`;
     action = ["Play it again", () => instrument.choose(s.song)];
   } else if (s.song && s.listening) text = `Listening to ${s.song.title}`;
-  else if (s.song) text = s.step === 0 ? `${s.song.title}: press the lit key. It waits for you.` : `Next: ${fullName(s.song.steps[s.step].note)}`;
+  else if (s.song) {
+    const { note } = s.song.steps[s.step];
+    press = letters?.label(note);
+    if (press) text = s.step === 0 ? `${s.song.title}: click the lit key, or on your keyboard press` : `Next: ${fullName(note)}, press`;
+    else text = s.step === 0 ? `${s.song.title}: press the lit key. It waits for you.` : `Next: ${fullName(note)}`;
+  }
   else if (gift) {
     text = "Someone played this for you.";
     action = ["Listen", () => void instrument.playTune(gift)];
@@ -282,7 +308,7 @@ function Message({ status: s, said, gift, onAct }: MessageProps) {
   } else if (s.midi) text = s.midi;
   else if (s.progress === 1 && s.missing > 0) text = "Some sounds didn’t download, so a few notes will be less exact.";
   else if (s.tip) {
-    text = s.tip.text;
+    text = (letters && s.tip.laptop) || s.tip.text;
     skip = true;
     const { action: what, label } = s.tip;
     if (what && label) action = [label, () => onAct(what)];
@@ -293,6 +319,7 @@ function Message({ status: s, said, gift, onAct }: MessageProps) {
     <div className="message">
       <p role="status" className={late ? "late" : undefined}>
         {text}{" "}
+        {press && <kbd>{press}</kbd>}
         {action && <button className="link" onClick={action[1]}>{action[0]}</button>}
         {skip && <button className="link quiet" onClick={() => instrument.skipTips()}>Hide tips</button>}
       </p>

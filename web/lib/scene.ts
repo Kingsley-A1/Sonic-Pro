@@ -189,9 +189,9 @@ export class KeyScene {
       const cap = new Mesh(shape, new MeshStandardMaterial({ color: this.keyColor, roughness: 0.3, emissive: this.lightColor, emissiveIntensity: 0 }));
       cap.position.set(0, 0, depth / 2);
       cap.castShadow = cap.receiveShadow = true;
-      const label = new Mesh(new PlaneGeometry(0.8, 0.8), new MeshBasicMaterial({ transparent: true, toneMapped: false, depthWrite: false }));
+      const label = new Mesh(new PlaneGeometry(0.8, 1.1), new MeshBasicMaterial({ transparent: true, toneMapped: false, depthWrite: false }));
       label.rotation.x = -Math.PI / 2;
-      label.position.set(0, H / 2 + 0.004, depth - 0.62);
+      label.position.set(0, H / 2 + 0.004, depth - 0.66);
       pivot.add(cap, label);
       this.body.add(pivot);
       this.keys.push({ pivot, cap, label, row, angle: 0, speed: 0, target: 0, glow: 0, light: 0 });
@@ -239,18 +239,30 @@ export class KeyScene {
   private paintLabels() {
     this.keys.forEach((k, i) => {
       if (!this.labels[i]) return;
-      const [name, sol] = this.labels[i];
+      const [name, sol, letter] = this.labels[i];
       const c = document.createElement("canvas");
-      c.width = c.height = 192;
+      c.width = 192;
+      c.height = 264;
+      const top = letter ? 0 : 36; // without a letter, the name keeps its usual place
       const g = c.getContext("2d")!;
       const font = getComputedStyle(document.body).fontFamily;
       g.textAlign = "center";
       g.fillStyle = "#1b1a18";
       g.font = `600 92px ${font}`;
-      g.fillText(name, 96, 92);
+      g.fillText(name, 96, 92 + top);
       g.font = `500 46px ${font}`;
       g.fillStyle = "#565049";
-      g.fillText(sol, 96, 156);
+      g.fillText(sol, 96, 146 + top);
+      if (letter) {
+        // Drawn as a keycap, so it isn't mistaken for the note's name.
+        g.strokeStyle = "#8a8278";
+        g.lineWidth = 4;
+        g.beginPath();
+        g.roundRect(66, 176, 60, 60, 13);
+        g.stroke();
+        g.font = `600 38px ${font}`;
+        g.fillText(letter, 96, 219);
+      }
       const map = new CanvasTexture(c);
       map.colorSpace = SRGBColorSpace;
       map.anisotropy = 8;

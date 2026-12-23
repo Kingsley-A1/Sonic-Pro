@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { instrument } from "@/lib/instrument";
+import type { Letters } from "@/lib/letters";
 import { fullName, isBlack, noteName } from "@/lib/music";
 import { usePointers } from "./usePointers";
 
@@ -21,7 +22,19 @@ for (let midi = FIRST, white = 0; midi <= LAST; midi++) {
 }
 const leftOf = (midi: number) => KEYS[midi - FIRST].left;
 
-export function FullPiano({ notes }: { notes: number[] | null }) {
+type Props = {
+  notes: number[] | null;
+  /** The C that the letter A plays. */
+  base: number;
+  /** Changes when the player moves the letters with Z or X. */
+  shifts: number;
+  setBase: (midi: number) => void;
+  /** A song is choosing where the letters go. */
+  following: boolean;
+  letters: Letters | null;
+};
+
+export function FullPiano({ notes, base, shifts, setBase, following, letters }: Props) {
   const bed = useRef<HTMLDivElement>(null);
   const els = useRef(new Map<number, HTMLElement>());
   const [shown, setShown] = useState(15);
@@ -47,6 +60,23 @@ export function FullPiano({ notes }: { notes: number[] | null }) {
     const at = (notes ?? [60, 76]).map(leftOf);
     scrollTo((Math.min(...at) + Math.max(...at) + 1) / 2 - view.current.shown / 2);
   }, [notes, shown, scrollTo]);
+
+  // Z and X move the letters: bring them into view.
+  useEffect(() => {
+    if (!shifts) return;
+    const { first, shown } = view.current;
+    const x = leftOf(base);
+    if (x < first) scrollTo(x);
+    else if (x + 11 > first + shown) scrollTo(x + 11 - shown);
+  }, [shifts, scrollTo]);
+  // Moving along the keyboard takes the letters with it.
+  useEffect(() => {
+    if (following || !letters) return;
+    const x = leftOf(base);
+    const fits = x >= first && x + Math.min(7, shown) <= first + shown;
+    const c = KEYS.find((k) => k.midi % 12 === 0 && k.left >= first && k.midi <= 96);
+    if (!fits && c) setBase(c.midi);
+  }, [first, shown]); // only when the view moves
 
   useEffect(() => {
     const light = (midi: number | null) => {
@@ -120,7 +150,7 @@ export function FullPiano({ notes }: { notes: number[] | null }) {
       )}
       <div className="case">
         <div className="felt" />
-        <div className="bed" ref={bed} role="group" aria-label="Piano keys. Use the A to L row on a computer keyboard.">
+        <div className="bed" ref={bed} role="group" aria-label="Piano keys. On a computer keyboard, the letters A to L play and Z and X change octave.">
           <div className="strip" style={{ width: `${(WHITES / shown) * 100}%`, transform: `translateX(${(-first / WHITES) * 100}%)` }}>
             {KEYS.map((k) => (
               <div
@@ -131,6 +161,7 @@ export function FullPiano({ notes }: { notes: number[] | null }) {
                 className={k.black ? "key black" : "key white"}
                 style={{ left: `${(k.left / WHITES) * 100}%`, width: `${((k.black ? BLACK_WIDTH : 1) / WHITES) * 100}%` }}
               >
+                {letters?.label(k.midi) && <kbd aria-hidden="true">{letters.label(k.midi)}</kbd>}
                 {!k.black && <span>{k.midi % 12 === 0 ? fullName(k.midi) : noteName(k.midi)}</span>}
               </div>
             ))}
