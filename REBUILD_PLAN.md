@@ -30,23 +30,30 @@ The "Piano" tone in the live app is one triangle-wave oscillator. Measured on bo
 | Blocks portrait phones | Portrait works | Most people hold a phone upright. |
 | CDN at $5–15 a month | Files served with the app, cached for a year | 5 MB per phone, once. Revisit if traffic grows. |
 
-## Is the 3D few-key mode possible?
+## What is built
 
-Yes; it is built. Eight three.js keys that tilt and spring back, multi-touch, sliding between keys, two rows of four in portrait. It redraws only while something moves. In a song, one key lights up and waits; when it is played, the piano adds the left hand.
+| Feature | How it works | Why this way |
+| --- | --- | --- |
+| Eight 3D keys | Light rises between the keys and ripples out from each strike; four rooms (Starlight, Walnut, Emerald, Daylight) | Replaces the old colour dots. Draws only while something moves, and lowers its own resolution on slow phones. |
+| Eight tones | Grand and Felt from recordings; Electric, Organ, Strings, Flute, Synth, Log drum made in the browser | The old Synth, Square and Sine were raw test waves. Square and Sine are gone; Drum became a pitched log drum. |
+| Tips for new players | One line above the keys. A tip appears only when the player is ready, and never for something they already did | Replaces the dark overlay. Nothing is covered or blocked. |
+| Recording | Up to 3 minutes. AAC where the browser supports it, otherwise WAV | Both open on any phone. |
+| Voice | An option when recording. The microphone is open only then and goes only to the file | Played through the speaker it would howl. |
+| Send a tune | The notes are packed into the link itself; it plays on the listener's own piano | No server, account or upload. Up to 500 notes. |
+| Offline | Page, code and sounds are kept after the first full load | |
+| Install | Offered in the Share tab, never as a pop-up | |
 
 ## Still to do, in order
 
-1. **Test on real phones**, including a low-cost Android: touch-to-sound delay, memory, frame rate, first tap, iPhone silent switch. Nothing below matters if this fails.
-2. **Pianist test.** Play the 88 keys through a MIDI keyboard on a computer. Ask what is still wrong before building more.
-3. **Bring over what people use** from the live app: recording, offline install, sharing. Check usage before porting the synth, square, sine, flute and drum tones, microphone and themes.
-4. **Switch over** (below).
-5. **Then deepen:** strings that ring in sympathy with the pedal, half-pedalling, more songs, MIDI file import.
+1. **Test on real phones**, including a low-cost Android and an iPhone: touch-to-sound delay, frame rate, memory, first tap, silent switch, microphone, installing. Everything so far was tested in desktop Chromium with phone emulation.
+2. **Pianist test** on the 88 keys through a MIDI keyboard.
+3. **Switch over** (below).
+4. **Then:** more songs, half-pedalling, MIDI file import. Let what people actually play decide.
 
 ## Switching the live site
 
-The Vercel project `sonicpro` serves the repository root as static files, so merging `web/` changes nothing for visitors. To switch, set its Root Directory to `web` and Framework to Next.js. Before that:
+The Vercel project `sonicpro` serves the repository root as static files, so merging `web/` changes nothing for visitors. To switch, set its Root Directory to `web` and Framework to Next.js, and set `NEXT_PUBLIC_SITE_URL` if the address changes.
 
-- `/sw.js` must exist in the new app and clear the old cache, or returning visitors stay stuck on the old version.
-- Keep the manifest `id` so installed copies update instead of duplicating.
-- Settle one name. The live app says "Sonic Piano" in the header and "KING SON♪C Pro" in the install, welcome and share text.
-- Replace the icons: all eight sizes are the same 1024×1024 JPEG named `.png`, 530 KB each, and the service worker downloads all of them (4.2 MB).
+Already handled for people who have the old app: `/sw.js` clears the old copy and reloads them once, `/index.html` redirects to `/`, and the manifest `id` is unchanged so their installed app updates instead of duplicating. That `id` still contains the old name; users never see it.
+
+The launch fliers in `launch-fliers/` still show the old name in the artwork.
