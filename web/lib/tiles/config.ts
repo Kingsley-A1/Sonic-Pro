@@ -45,6 +45,9 @@ export const HOLD_FROM = 0.95;
 /** Room between the end of a hold and the next tile in its lane. */
 export const LANE_REST = 0.12;
 
+/** The most music heard before the first tile and after the last one. */
+export const OPENING = 5;
+export const CLOSING = 6;
 export const LEAD_IN = 0.7; // stillness before the first tile appears
 export const RESUME = 1.8; // the song winds back this far after a pause
 export const ENDLESS_STEP = 1.05; // each time round is this much faster

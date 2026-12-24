@@ -14,7 +14,7 @@ export function Art({ shape }: { shape: string }) {
 
 export function Stars({ n, big = false }: { n: number; big?: boolean }) {
   return (
-    <span className={big ? "stars big" : "stars"} role="img" aria-label={n ? `${n} of 3 stars` : "Not played yet"}>
+    <span className={big ? "stars big" : "stars"} role="img" aria-label={n || big ? `${n} of 3 stars` : "No stars yet"}>
       {[0, 1, 2].map((i) => (
         <svg key={i} viewBox="0 0 24 24" className={i < n ? "got" : ""} style={{ animationDelay: `${0.25 + i * 0.28}s` }} aria-hidden="true">
           <path d="m12 2.500 2.950 6.180 6.800.9-4.970 4.700 1.240 6.750L12 17.750 5.980 21.030l1.240-6.750-4.970-4.700 6.800-.9z" />

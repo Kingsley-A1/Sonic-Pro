@@ -272,3 +272,17 @@ test("a lane's key can be changed; a key in use changes places; keys with a job 
   assert.equal(laneKey({ code: "Space", key: " " })!.label, "Space");
   for (const key of ["Escape", "Tab", "Enter", "Shift", "F5"]) assert.equal(laneKey({ code: key, key }), null);
 });
+
+test("no song keeps a player waiting, before the first tile or after the last", () => {
+  for (const s of songs) {
+    for (const level of LEVEL_IDS) {
+      const c = makeChart(s, level);
+      const heard = Math.min(...[...c.intro, ...c.backing].map((n) => n.at));
+      const last = Math.max(...c.tiles.map((t) => t.end));
+      assert.ok(c.tiles[0].at - c.start <= 5.8, `${s.id} ${level}: first tile after ${(c.tiles[0].at - c.start).toFixed(1)} s`);
+      assert.ok(heard >= c.start, `${s.id} ${level}: music before the start`);
+      assert.ok(c.end - last <= 6.81, `${s.id} ${level}: ${(c.end - last).toFixed(1)} s after the last tile`);
+      assert.ok(c.fade === Infinity || c.fade >= last, `${s.id} ${level}: fades while tiles are left`);
+    }
+  }
+});

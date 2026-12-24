@@ -23,6 +23,8 @@ export type Result = { level: Level; mode: Mode; tally: Tally; accuracy: number;
 
 const MELODY = 0.6;
 const BACKING = 0.34;
+/** How long the lights go on moving after the music stops, in ms. */
+const SETTLE = 4000;
 
 type Cue = Sound & { velocity: number };
 
@@ -43,6 +45,7 @@ export class Game {
   private tails: Cue[] = [];
   private pump: ReturnType<typeof setInterval> | undefined;
   private frame = 0;
+  private awake = 0;
   private pacer = new Pacer();
   /** The device's own sound delay, smoothed: phones report it with a wobble the tiles would otherwise copy. */
   private delay = 0;
@@ -66,9 +69,10 @@ export class Game {
     this.judge = new Judge(chart, options.noFail || options.mode === "practice" ? Infinity : undefined);
     this.travel = LEVELS[chart.level].travel / options.speed;
     this.start = Math.min(chart.start, chart.tiles[0].at - this.travel - LEAD_IN);
+    const soft = (at: number) => (at > chart.fade ? 1 - (at - chart.fade) / (chart.end - chart.fade) : 1);
     this.cues = [
       ...chart.intro.map((s) => ({ ...s, velocity: MELODY * 0.85 })),
-      ...chart.backing.map((s) => ({ ...s, velocity: BACKING * options.backing })),
+      ...chart.backing.map((s) => ({ ...s, velocity: BACKING * options.backing * soft(s.at) })),
     ].filter((c) => c.velocity > 0).sort((a, z) => a.at - z.at);
     stage.open(chart, this.judge, this.travel);
   }
@@ -129,6 +133,7 @@ export class Game {
   }
   private set(phase: Phase) {
     this.phase = phase;
+    this.awake = performance.now() + SETTLE;
     this.onPhase(phase);
   }
 
@@ -191,7 +196,7 @@ export class Game {
     for (const o of outcomes) {
       if (o.kind === "step") {
         const { sound, tail } = o.step;
-        this.sound({ ...sound, velocity: MELODY + 0.04 });
+        this.sound({ ...sound, velocity: MELODY + 0.04 }, this.behind);
         if (tail.length) this.tails.push(...tail.map((t) => ({ ...t, velocity: MELODY * 0.85 })));
       }
       if (o.kind === "held" && o.tile.hold) for (const p of o.tile.sound.pitches) this.engine.noteOff(p);
@@ -228,12 +233,19 @@ export class Game {
     const upTo = this.clock.now() + AHEAD * this.clock.rate;
     while (this.nextCue < this.cues.length && this.cues[this.nextCue].at <= upTo) this.sound(this.cues[this.nextCue++]);
     if (this.tails.length) {
-      this.tails = this.tails.filter((t) => t.at > upTo || (this.sound(t), false));
+      this.tails = this.tails.filter((t) => t.at > upTo || (this.sound(t, this.behind), false));
     }
   };
-  private sound(c: Cue) {
+  /**
+   * How late the player's own notes run, in seconds. People play to what they hear, so with Bluetooth
+   * a hit sounds a little after the backing. Notes that follow a hit keep the same distance.
+   */
+  private get behind() {
+    return this.lag / this.clock.rate;
+  }
+  private sound(c: Cue, late = 0) {
     const now = this.ctx.currentTime;
-    const due = this.clock.due(c.at);
+    const due = this.clock.due(c.at) + late;
     if (due < now - 0.12) return; // the moment has gone
     const when = Math.max(now, due);
     for (const p of c.pitches) this.engine.noteOn(p, c.velocity, when, when + Math.max(0.12, c.length / this.clock.rate));
@@ -241,8 +253,14 @@ export class Game {
 
   // ---- the picture ----
 
+  /** Draw again after the screen changed size, even if the picture had come to rest. */
+  refresh() {
+    this.awake = Math.max(this.awake, performance.now() + 300);
+    if (!this.frame) this.frame = requestAnimationFrame(this.draw);
+  }
   private draw = (stamp: number) => {
-    this.frame = requestAnimationFrame(this.draw);
+    // Once a paused or finished picture has settled it stands still, and stops using the battery.
+    this.frame = this.phase === "playing" || stamp < this.awake ? requestAnimationFrame(this.draw) : 0;
     if (this.phase === "playing") {
       this.clock.sync();
       this.delay += (this.reported - this.delay) * 0.02;

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/schibsted-grotesk";
 import "./globals.css";
 
-const description = "A real grand piano in your pocket. Play eight glowing keys or all eighty-eight.";
+const description = "A real grand piano in your pocket. Play eight glowing keys, all eighty-eight, or 240 songs as falling tiles.";
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://sonicpro.vercel.app"),
   title: "Sonic Piano",

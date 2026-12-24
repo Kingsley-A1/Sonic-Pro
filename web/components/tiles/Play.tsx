@@ -85,11 +85,11 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
       };
       const codes = keys.map((k) => k.code);
       const keyDown = (e: KeyboardEvent) => {
-        if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         const lane = codes.indexOf(e.code);
-        if (lane >= 0) g.press(lane, stampOf(e));
-        else if (e.code === "Escape") g.pause();
-        else return;
+        if (e.code === "Escape" && (g.phase === "playing" || g.phase === "paused")) g.pause(); // a second Escape must not lose the song
+        else if (g.phase !== "playing" || lane < 0) return; // Space and the arrows do their usual job on the buttons
+        else if (!e.repeat) g.press(lane, stampOf(e));
         e.preventDefault();
       };
       const keyUp = (e: KeyboardEvent) => {
@@ -97,7 +97,7 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
         if (lane >= 0) g.release(lane, stampOf(e));
       };
       const still = (e: Event) => e.preventDefault();
-      const size = new ResizeObserver(() => stage.resize());
+      const size = new ResizeObserver(() => (stage.resize(), g.refresh()));
       size.observe(el);
       el.addEventListener("pointerdown", down);
       el.addEventListener("pointermove", move);
@@ -136,6 +136,20 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
   }, []);
   const again = () => setRound((n) => n + 1);
 
+  // Android's Back button pauses, then goes back to the songs. Without this it would leave the app mid-song.
+  const back = useRef(() => {});
+  back.current = () => (phase === "playing" ? game.current?.pause() : onClose());
+  useEffect(() => {
+    const { CloseWatcher } = window as { CloseWatcher?: new () => { onclose: (() => void) | null; destroy(): void } };
+    if (!CloseWatcher) return;
+    const w = new CloseWatcher();
+    w.onclose = () => back.current();
+    return () => {
+      w.onclose = null;
+      w.destroy();
+    };
+  }, [phase]);
+
   return (
     <div className="playing">
       <canvas ref={canvas} aria-label={`${choice.entry.title}: tiles falling in ${lanes} lanes`} />
@@ -153,14 +167,25 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
         </p>
       )}
       {phase === "paused" && (
-        <div className="over" role="dialog" aria-label="Paused">
+        <Over label="Paused">
           <h2>Paused</h2>
           <button className="play" autoFocus onClick={() => { instrument.unlock(); game.current?.play(); }}>Continue</button>
           <button className="button" onClick={again}>Start over</button>
           <button className="button" onClick={onClose}>Songs</button>
-        </div>
+        </Over>
       )}
       {end && <End {...end} title={choice.entry.title} failed={phase === "failed"} onAgain={again} onNext={onNext} onClose={onClose} />}
+    </div>
+  );
+}
+
+/** A panel over the field. Fingers still playing when it appears must not press its buttons. */
+function Over({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
+  const shown = useRef(0);
+  useEffect(() => void (shown.current = performance.now()), []);
+  return (
+    <div className={`over ${className}`} role="dialog" aria-label={label} onClickCapture={(e) => performance.now() - shown.current < 400 && e.stopPropagation()}>
+      {children}
     </div>
   );
 }
@@ -170,7 +195,7 @@ function End({ result: r, best, title, failed, onAgain, onNext, onClose }: { res
   const percent = Math.floor(r.accuracy * 100);
   const endless = r.mode === "endless";
   return (
-    <div className="over end" role="dialog" aria-label="Result">
+    <Over className="end" label="Result">
       <p>{title}</p>
       {endless ? <h2>{r.laps ? `${r.laps} ${r.laps === 1 ? "round" : "rounds"} finished` : "Good run"}</h2> : failed ? <h2>Out of lives</h2> : <Stars n={r.stars} big />}
       <p className="score">{score.toLocaleString()}</p>
@@ -186,6 +211,6 @@ function End({ result: r, best, title, failed, onAgain, onNext, onClose }: { res
       <button className="play" autoFocus onClick={failed ? onAgain : onNext}>{failed ? "Try again" : "Next song"}</button>
       <button className="button" onClick={failed ? onNext : onAgain}>{failed ? "Next song" : "Play again"}</button>
       <button className="button" onClick={onClose}>Songs</button>
-    </div>
+    </Over>
   );
 }

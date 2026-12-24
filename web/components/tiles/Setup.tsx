@@ -14,6 +14,8 @@ type Props = { entry: Entry; settings: Settings; best: Progress["best"]; set: (s
 
 const ABOUT: Record<Mode, string> = { song: "", practice: "No lives, and as slow as you like. Scores aren’t kept.", endless: "The song comes round again, a little faster each time." };
 
+const turned = (fn: () => void) => (addEventListener("resize", fn), () => removeEventListener("resize", fn));
+
 /** Choose how to play. The song starts softly while you decide. */
 export function Setup({ entry, settings, best, set, onPlay, onClose }: Props) {
   const status = useSyncExternalStore(instrument.watch, instrument.getStatus, instrument.getStatus);
@@ -42,7 +44,8 @@ export function Setup({ entry, settings, best, set, onPlay, onClose }: Props) {
     };
   }, [entry, tries]);
 
-  const narrow = level === "expert" && innerWidth < 344; // eight lanes need room for a fingertip each
+  const small = useSyncExternalStore(turned, () => innerWidth < 344, () => false);
+  const narrow = level === "expert" && small; // eight lanes need room for a fingertip each
   const pace = entry.pace[LEVEL_IDS.indexOf(level)];
   const mine = best[bestKey(entry.id, level, mode)];
   return (

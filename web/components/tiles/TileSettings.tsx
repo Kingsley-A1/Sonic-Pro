@@ -159,8 +159,8 @@ function Timing({ offset, onDone }: { offset: number; onDone: (offset: number) =
 
   return (
     <>
-      <p className="about">Tap the pad on every note you hear. The phone’s own speaker or wired earphones work best: Bluetooth always plays your taps late.</p>
-      <button className="pad" ref={pad} disabled={found !== null}>{found === null ? `${count} of ${TAPS}` : found === "unsteady" ? "Not steady enough" : "Saved"}</button>
+      <p className="about">Tap the pad on every note you hear. Use the speaker or earphones you play with. Bluetooth plays your own notes a little late, so wired is best.</p>
+      <button className="pad" ref={pad} autoFocus disabled={found !== null}>{found === null ? `${count} of ${TAPS}` : found === "unsteady" ? "Not steady enough" : "Saved"}</button>
       {typeof found === "number" && <p className="about">You tap {Math.abs(Math.round(found * 1000))} ms {found < 0 ? "early" : "late"}. Tiles now allow for it.</p>}
       {found !== null && <button className="button wide" onClick={() => setRound((n) => n + 1)}>Do it again</button>}
       {offset !== 0 && <button className="button wide" onClick={() => onDone(0)}>Go back to no adjustment</button>}

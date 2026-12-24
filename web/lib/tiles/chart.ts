@@ -1,5 +1,5 @@
 /** Turns a song into tiles for one level. The same song always gives the same tiles. */
-import { HOLD_FROM, LANE_REST, LEAD_IN, LEVELS, SLIDE_REST, SLIDE_STEP, type Level } from "./config.ts";
+import { CLOSING, HOLD_FROM, LANE_REST, LEAD_IN, LEVELS, OPENING, SLIDE_REST, SLIDE_STEP, type Level } from "./config.ts";
 import { timer, type Song } from "./song.ts";
 
 /** A sound at a moment in the song. */
@@ -34,8 +34,10 @@ export type Chart = {
   backing: Sound[];
   /** Beat times, for things that pulse with the music. */
   beats: number[];
-  start: number; // negative: the first tile needs room to fall
+  start: number; // may be negative: the first tile needs room to fall
   end: number;
+  /** When a long ending starts to die away; Infinity for songs that simply end. */
+  fade: number;
 };
 
 type Strong = Sound & { weight: number };
@@ -113,13 +115,24 @@ export function makeChart(song: Song, level: Level): Chart {
     free[lane] = n.at + hold + LANE_REST;
   }
 
-  const lastSound = Math.max(...[...melody, ...backing].map((n) => n.at + n.length));
+  // Nobody should sit through a long introduction: come in at a bar line close to the first tile.
+  let bar = first + Math.ceil((song.melody[0][0] - first) / beats - 1) * beats;
+  while (tiles[0].at - at(bar - beats) <= OPENING) bar -= beats;
+  const opening = tiles[0].at - at(bar) <= OPENING ? at(bar) : tiles[0].at - OPENING;
+  const heard = (n: Sound) => n.at >= opening - 0.01;
+  const intro = song.intro.map(sound).filter(heard);
+
+  const lastTile = Math.max(...tiles.map((t) => t.end));
+  const whole = Math.max(...[...melody, ...backing].map((n) => n.at + n.length));
+  const long = whole > lastTile + CLOSING;
+  const lastSound = long ? lastTile + CLOSING : whole;
   const beatTimes: number[] = [];
   for (let b = first % 1; at(b) < lastSound; b++) beatTimes.push(at(b));
-  const opens = Math.min(tiles[0].at - rules.travel, 0);
+  const played = backing.filter((n) => heard(n) && n.at < lastSound);
+  const opens = Math.min(tiles[0].at - rules.travel, ...[...intro, ...played].map((n) => n.at));
   return {
-    level, lanes: rules.lanes, tiles, intro: song.intro.map(sound), backing, beats: beatTimes,
-    start: opens - LEAD_IN, end: lastSound + 0.8,
+    level, lanes: rules.lanes, tiles, intro, backing: played, beats: beatTimes,
+    start: opens - LEAD_IN, end: lastSound + 0.8, fade: long ? lastTile : Infinity,
   };
 }
 
