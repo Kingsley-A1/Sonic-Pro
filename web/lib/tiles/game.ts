@@ -19,7 +19,7 @@ export type Options = {
   /** Seconds this player's taps arrive late, from calibration. */
   offset: number;
 };
-export type Result = { level: Level; mode: Mode; tally: Tally; accuracy: number; stars: number; laps: number; counted: boolean };
+export type Result = { level: Level; mode: Mode; tally: Tally; accuracy: number; stars: number; laps: number; counted: boolean; slid: boolean };
 
 const MELODY = 0.6;
 const BACKING = 0.34;
@@ -135,7 +135,7 @@ export class Game {
   get result(): Result {
     const { judge, options, chart, laps } = this;
     return {
-      level: chart.level, mode: options.mode, tally: judge.tally, accuracy: judge.accuracy, stars: judge.stars, laps,
+      level: chart.level, mode: options.mode, tally: judge.tally, accuracy: judge.accuracy, stars: judge.stars, laps, slid: judge.slid > 0,
       counted: options.mode !== "practice",
     };
   }
@@ -156,8 +156,26 @@ export class Game {
       const until = hold ? undefined : now + Math.max(0.2, sound.length / this.clock.rate);
       sound.pitches.forEach((p, i) => this.engine.noteOn(p, i ? v * 0.8 : v, now, until));
       if (tail.length) this.tails.push(...tail.map((t) => ({ ...t, velocity: v * 0.85 })));
-    } else this.thud();
+    } else if (r.kind === "wrong") this.thud();
     this.stage.show(r, lane);
+    if (r.kind === "along") this.settle(this.judge.tick(at));
+  }
+  /** A finger that is already down has crossed into another lane. */
+  move(from: number, to: number, stamp: number) {
+    if (this.phase !== "playing") return;
+    const at = this.clock.songAt(stamp) - this.lag;
+    this.settle(this.judge.tick(at));
+    const r = this.judge.move(from, to);
+    if (!r) return;
+    this.stage.lift(from);
+    this.stage.show(r, to);
+    this.settle(this.judge.tick(at));
+  }
+  /** Is the first slide of the song about to arrive, or under way? */
+  get slideNear() {
+    const first = this.chart.tiles.find((t) => t.steps.length);
+    const now = this.clock.now();
+    return this.phase === "playing" && !!first && now > first.at - this.travel && now < first.end + 0.3;
   }
   release(lane: number, stamp: number) {
     this.stage.lift(lane);
@@ -171,7 +189,12 @@ export class Game {
 
   private settle(outcomes: Outcome[]) {
     for (const o of outcomes) {
-      if (o.kind === "held") for (const p of o.tile.sound.pitches) this.engine.noteOff(p);
+      if (o.kind === "step") {
+        const { sound, tail } = o.step;
+        this.sound({ ...sound, velocity: MELODY + 0.04 });
+        if (tail.length) this.tails.push(...tail.map((t) => ({ ...t, velocity: MELODY * 0.85 })));
+      }
+      if (o.kind === "held" && o.tile.hold) for (const p of o.tile.sound.pitches) this.engine.noteOff(p);
       this.stage.show(o);
     }
     if (this.judge.tally.lives <= 0 && this.phase === "playing") {

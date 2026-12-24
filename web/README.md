@@ -53,3 +53,5 @@ The third way to play. `components/tiles/` holds the screens and `lib/tiles/` th
 - `clock.ts` is song time: the audio clock, smoothed. `game.ts` runs a round; `stage.ts` draws it on one canvas from pictures painted beforehand.
 - `store.ts` keeps scores and settings on the device, behind an interface an account could later stand behind.
 - `public/songs/` and `lib/tiles/catalogue.json` are built by `node --experimental-strip-types scripts/songs/import.ts` from the list in `scripts/songs/library.ts`. The importer refuses a score whose licence doesn't allow it, or whose composer or arranger died less than 70 years ago. Don't edit its output by hand.
+- Slides are quick rising or falling runs in the tune, found by `chart.ts` and laid across neighbouring lanes. `judge.ts` follows the finger, or on a keyboard the keys pressed in turn.
+- Players can change the lane keys in Settings. Keys are stored by place on the keyboard, with the label their own layout prints.

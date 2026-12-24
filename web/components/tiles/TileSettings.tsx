@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { instrument } from "@/lib/instrument";
 import { Clock } from "@/lib/tiles/clock";
+import { LANE_KEYS, changeKey, laneKey, type LaneKeys } from "@/lib/tiles/config";
 import { SONGS } from "@/lib/tiles/library";
 import type { Settings } from "@/lib/tiles/store";
 import { Pick, Sheet } from "./bits";
 
-type Props = { settings: Settings; set: (s: Partial<Settings>) => void; onClose: () => void };
+type Props = { laptop: boolean; settings: Settings; set: (s: Partial<Settings>) => void; onClose: () => void };
 
-export function TileSettings({ settings, set, onClose }: Props) {
-  const [page, setPage] = useState<"main" | "timing" | "credits">("main");
+export function TileSettings({ laptop, settings, set, onClose }: Props) {
+  const [page, setPage] = useState<"main" | "keys" | "timing" | "credits">("main");
   return (
     <Sheet label="Tiles settings" onClose={onClose}>
       <header>
-        <div><h2>{{ main: "Settings", timing: "Match your timing", credits: "Credits" }[page]}</h2></div>
+        <div><h2>{{ main: "Settings", keys: "Change the keys", timing: "Match your timing", credits: "Credits" }[page]}</h2></div>
         <button className="close" onClick={page === "main" ? onClose : () => setPage("main")} aria-label={page === "main" ? "Close" : "Back"}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={page === "main" ? "m6 6 12 12M18 6 6 18" : "m14.500 5-7 7 7 7"} /></svg>
         </button>
@@ -25,10 +26,12 @@ export function TileSettings({ settings, set, onClose }: Props) {
           <Pick label="Accompaniment" value={settings.backing} options={[[0, "Off"], [0.7, "Soft"], [1, "Full"]]} onPick={(backing) => set({ backing })} />
           <label className="switch"><span>Never run out of lives</span><input type="checkbox" checked={settings.noFail} onChange={(e) => set({ noFail: e.target.checked })} /></label>
           <label className="switch"><span>Fewer effects</span><input type="checkbox" checked={settings.calm} onChange={(e) => set({ calm: e.target.checked })} /></label>
+          {laptop && <button className="button wide" onClick={() => setPage("keys")}>Change the keys <span>{settings.keys[4].map((k) => k.label).join(" ")}</span></button>}
           <button className="button wide" onClick={() => setPage("timing")}>Match your timing <span>{settings.offset ? `${settings.offset > 0 ? "+" : ""}${Math.round(settings.offset * 1000)} ms` : "Not set"}</span></button>
           <button className="button wide" onClick={() => setPage("credits")}>Credits <span>{SONGS.length} songs</span></button>
         </>
       )}
+      {page === "keys" && <Keys keys={settings.keys} onChange={(keys) => set({ keys })} />}
       {page === "timing" && <Timing offset={settings.offset} onDone={(offset) => set({ offset })} />}
       {page === "credits" && (
         <ul className="credits">
@@ -42,6 +45,49 @@ export function TileSettings({ settings, set, onClose }: Props) {
         </ul>
       )}
     </Sheet>
+  );
+}
+
+/** Choose a lane, then press the key it should have. */
+function Keys({ keys, onChange }: { keys: LaneKeys; onChange: (keys: LaneKeys) => void }) {
+  const [picked, setPicked] = useState<{ lanes: 4 | 8; lane: number } | null>(null);
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    if (!picked) return;
+    const choose = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Tab" || e.key === "Shift") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      const key = laneKey(e);
+      setRefused(!key && e.key !== "Escape");
+      if (key) onChange({ ...keys, [picked.lanes]: changeKey(keys[picked.lanes], picked.lane, key) });
+      if (key || e.key === "Escape") setPicked(null);
+    };
+    addEventListener("keydown", choose, true);
+    return () => removeEventListener("keydown", choose, true);
+  }, [picked, keys, onChange]);
+  const changed = JSON.stringify(keys) !== JSON.stringify(LANE_KEYS);
+  return (
+    <>
+      <p className="about" role="status">
+        {refused ? "That key has another job. Try a letter, a number, Space or an arrow." : picked ? `Now press the key for lane ${picked.lane + 1}. Escape cancels.` : "Click a lane, then press the key you want for it. If another lane has that key, the two swap."}
+      </p>
+      {([4, 8] as const).map((lanes) => (
+        <div key={lanes} className="lanekeys" role="group" aria-label={lanes === 4 ? "Four lanes" : "Eight lanes"}>
+          <h3>{lanes === 4 ? "Easy, Normal and Hard" : "Expert"}</h3>
+          <div>
+            {keys[lanes].map((k, lane) => (
+              <button
+                key={lane} aria-pressed={picked?.lanes === lanes && picked.lane === lane} aria-label={`Lane ${lane + 1}: ${k.label}`}
+                onClick={() => { setRefused(false); setPicked({ lanes, lane }); }}
+              >{k.label}</button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {changed && <button className="button wide" onClick={() => { setPicked(null); onChange(LANE_KEYS); }}>Go back to the usual keys</button>}
+    </>
   );
 }
 

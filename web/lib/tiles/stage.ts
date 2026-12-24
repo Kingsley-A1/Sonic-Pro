@@ -4,7 +4,7 @@
  * copied, so a frame costs very little on a modest phone.
  */
 import type { Chart, Tile } from "./chart.ts";
-import { LANE_KEYS, STARS, keyName, multiplier, type Grade } from "./config.ts";
+import { STARS, multiplier, type Grade } from "./config.ts";
 import { Focus } from "./focus.ts";
 import type { Judge, Outcome } from "./judge.ts";
 
@@ -28,7 +28,8 @@ export class Stage {
   private g: CanvasRenderingContext2D;
   private canvas: HTMLCanvasElement;
   private calm: boolean;
-  private letters: boolean;
+  /** What is printed on each lane's key, on a laptop. */
+  private letters: string[] | null;
   private lights: string[];
   private dpr = 1;
   private w = 0;
@@ -61,6 +62,10 @@ export class Stage {
   private hum!: Sprite;
   private dash!: Sprite;
   private dots!: Sprite;
+  /** Which way a slide goes: right, then left. */
+  private arrows: Sprite[] = [];
+  /** The round turns of a slide: waiting, then one for each light. */
+  private beads: Sprite[] = [];
   private starArt: Sprite[] = [];
   private heartArt: Sprite[] = [];
   /** Digits in the combo's size and in the score's. */
@@ -108,7 +113,7 @@ export class Stage {
   private lives = 0;
   private lifeAge = 9;
 
-  constructor(canvas: HTMLCanvasElement, options: { light: string; calm: boolean; letters: boolean }) {
+  constructor(canvas: HTMLCanvasElement, options: { light: string; calm: boolean; letters: string[] | null }) {
     this.canvas = canvas;
     this.g = canvas.getContext("2d", { alpha: false })!;
     this.calm = options.calm;
@@ -150,7 +155,8 @@ export class Stage {
     const next = new Array<number>(lanes).fill(Infinity);
     for (let i = tiles.length - 1; i >= 0; i--) {
       const t = tiles[i];
-      this.heights[i] = t.hold ? Math.max(base * 0.8, t.hold * this.pps) : Math.min(base, Math.max(34, (next[t.lane] - t.at) * this.pps - 7));
+      for (const s of t.steps) next[s.lane] = s.at - (this.lane * 0.22) / this.pps;
+      this.heights[i] = t.steps.length ? this.head : t.hold ? Math.max(base * 0.8, t.hold * this.pps) : Math.min(base, Math.max(34, (next[t.lane] - t.at) * this.pps - 7));
       next[t.lane] = t.at;
     }
     this.paint();
@@ -177,13 +183,16 @@ export class Stage {
       if (!tile.hold) this.burst(tile, grade);
       else this.throw(tile.lane, grade === "perfect" ? 10 : 5);
       this.say(WORDS[grade]);
-      this.pop = 0;
-      const was = this.tier;
-      this.tier = [1, 2, 3, 4].indexOf(multiplier(this.judge!.tally.combo));
-      if (this.tier > was) {
-        this.banner = { text: `×${this.tier + 1}`, age: 0 };
-        this.sweep = 0;
-      }
+      this.climb();
+    } else if (o.kind === "along") {
+      this.press(lane, 0.45);
+    } else if (o.kind === "step") {
+      const l = o.step.lane;
+      this.lit[l] = 1;
+      this.pluck[l] = this.pluck[l + 1] = 0.8;
+      this.flare(l, "great", this.hitY, 0);
+      this.throw(l, 12);
+      this.climb();
     } else if (o.kind === "wrong") {
       this.press(lane, 0.25);
       this.tier = 0;
@@ -195,10 +204,23 @@ export class Stage {
         this.lives = this.judge!.tally.lives;
         this.lifeAge = 0;
       }
+    } else if (o.share === 1 && o.tile.steps.length) {
+      this.throw(o.tile.steps.at(-1)!.lane, 26);
+      this.say("Perfect");
     } else if (o.share === 1) {
       this.burst(o.tile, "perfect", 40);
       this.press(o.tile.lane, 0.8);
       this.lit[o.tile.lane] = 1;
+    }
+  }
+  /** The combo went up; perhaps the multiplier did too. */
+  private climb() {
+    this.pop = 0;
+    const was = this.tier;
+    this.tier = [1, 2, 3, 4].indexOf(multiplier(this.judge!.tally.combo));
+    if (this.tier > was) {
+      this.banner = { text: `×${this.tier + 1}`, age: 0 };
+      this.sweep = 0;
     }
   }
   private press(lane: number, strength: number) {
@@ -229,14 +251,17 @@ export class Stage {
 
   private burst(tile: Tile, grade: Grade, h = this.heights[tile.id]) {
     const y = this.hitY - (tile.at - this.lastT) * this.pps;
+    this.flare(tile.lane, grade, Number.isFinite(y) ? Math.min(this.hitY + 30, y) : this.hitY, h);
+    this.throw(tile.lane, grade === "perfect" ? 18 : grade === "great" ? 8 : 0);
+  }
+  private flare(lane: number, grade: Grade, y: number, h: number) {
     const hit = this.hits[this.hitAt];
-    hit.lane = tile.lane;
-    hit.y = Number.isFinite(y) ? Math.min(this.hitY + 30, y) : this.hitY;
+    hit.lane = lane;
+    hit.y = y;
     hit.h = h;
     hit.age = 0;
     hit.grade = grade;
     this.hitAt = (this.hitAt + 1) % this.hits.length;
-    this.throw(tile.lane, grade === "perfect" ? 18 : grade === "great" ? 8 : 0);
   }
   private throw(lane: number, count: number) {
     if (this.calm) return;
@@ -392,12 +417,16 @@ export class Stage {
     const { fate } = judge!;
     const inset = lane > 70 ? 4 : 2.5;
     let glows = 0; // drawn together at the end: switching how light is mixed is slow
-    while (this.first < tiles.length && tiles[this.first].at + tiles[this.first].hold < t - 1.2) this.first++;
+    while (this.first < tiles.length && tiles[this.first].end < t - 1.2) this.first++;
     for (let i = this.first; i < tiles.length; i++) {
       const tile = tiles[i];
       const y = hitY - (tile.at - t) * pps;
       if (y < 0) break;
       const what = fate[i];
+      if (tile.steps.length) {
+        this.drawRibbon(tile, t, dt, light);
+        if (what) continue; // its first tile has been played or missed
+      }
       const held = judge!.holding[tile.lane] === tile;
       if (what && what !== "miss" && !(tile.hold && (held || t < tile.at + tile.hold))) continue;
       const jolt = this.calm ? 0 : Math.sin(now * 0.09) * 5 * this.shake[tile.lane];
@@ -434,6 +463,7 @@ export class Stage {
       } else {
         if (tall === this.base) g.drawImage(this.wholeTile, x, bottom - tall, wide, tall);
         else this.slab(this.tileArt, x, bottom - tall, wide, tall);
+        if (tile.steps.length) g.drawImage(this.arrows[tile.steps[0].lane > tile.lane ? 0 : 1], x + wide / 2 - 13, bottom - tall / 2 - 11, 26, 18);
         if (tile.double) g.drawImage(this.dots, x + wide / 2 - 11, bottom - 31, 22, 8);
       }
       if (!what || held) {
@@ -458,6 +488,88 @@ export class Stage {
     for (let i = 0; i < glows; i += 3) this.stamp(this.glow[light], this.near[i] - 14, this.near[i + 1] - 34, lane - inset * 2 + 28, 62, this.near[i + 2]);
     g.globalCompositeOperation = "source-over";
     g.globalAlpha = 1;
+  }
+
+  /**
+   * The path of a slide. Where it crosses the line is where the finger should
+   * be, so it can simply be followed. Straight pieces are turned rectangles,
+   * which cost no more than any other tile.
+   */
+  private drawRibbon(tile: Tile, t: number, dt: number, light: number) {
+    const { g, hitY, lane, x0, pps } = this;
+    const judge = this.judge!;
+    const now = judge.slide?.tile === tile ? judge.slide : null;
+    const what = judge.fate[tile.id];
+    if (judge.whole.has(tile.id)) return; // played to its end
+    const lost = !!what && !now;
+    const { steps } = tile;
+    const thick = Math.min(30, lane * 0.36);
+    const ink = now ? this.lights[light] : "#a69d8f";
+    const alpha = lost ? Math.max(0, 0.3 - Math.max(0, t - tile.at) * 0.2) : 1;
+    if (alpha <= 0) return;
+    const mid = (l: number) => x0 + (l + 0.5) * lane;
+    // Start from the line once the slide is being followed: what is behind has been used up.
+    let ax = mid(tile.lane);
+    let at = tile.at;
+    for (let k = 0; k < steps.length; k++) {
+      const s = steps[k];
+      const bx = mid(s.lane);
+      if (now && s.at <= t) {
+        ax = bx;
+        at = s.at;
+        continue;
+      }
+      if (now && at < t) {
+        ax += ((bx - ax) * (t - at)) / (s.at - at);
+        at = t;
+      }
+      // Until it is played, the ribbon comes out of the middle of its first tile.
+      const ay = hitY - (at - t) * pps - (k || now ? 0 : this.head / 2);
+      const by = hitY - (s.at - t) * pps;
+      if (ay < 0) break;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const long = Math.hypot(dx, dy);
+      g.globalAlpha = alpha;
+      if (long > 0.5) {
+        const c = (dy / long) * this.dpr;
+        const n = (dx / long) * this.dpr;
+        g.setTransform(c, -n, n, c, ax * this.dpr, ay * this.dpr); // "down" now runs along the piece
+        g.fillStyle = ink;
+        g.fillRect(-thick / 2, 0, thick, long);
+        g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      }
+      ax = bx;
+      at = s.at;
+    }
+    const r = thick * 0.78;
+    for (const s of steps) {
+      const y = hitY - (s.at - t) * pps;
+      if (y > -r && !(now && s.at <= t)) g.drawImage(this.beads[now ? light + 1 : 0], mid(s.lane) - r, y - r, r * 2, r * 2);
+    }
+    g.globalAlpha = 1;
+    if (now) {
+      // A ball of light rides the line, showing where to be.
+      const x = this.along(tile, t);
+      g.globalCompositeOperation = "lighter";
+      this.stamp(this.glow[light], x - lane * 0.75, hitY - lane * 0.75, lane * 1.5, lane * 1.5, 0.95);
+      g.globalCompositeOperation = "source-over";
+      const r = thick * 0.62;
+      this.stamp(this.beads[light + 1], x - r, hitY - r, r * 2, r * 2, 1);
+      if (!this.calm && Math.random() < dt * 60) this.throw((x - x0) / lane - 0.5, 1);
+    }
+  }
+  /** Where along the line a slide's path is now. */
+  private along(tile: Tile, t: number) {
+    let from: { at: number; lane: number } = tile;
+    for (const s of tile.steps) {
+      if (t < s.at) {
+        const k = Math.max(0, (t - from.at) / (s.at - from.at));
+        return this.x0 + (from.lane + (s.lane - from.lane) * k + 0.5) * this.lane;
+      }
+      from = s;
+    }
+    return this.x0 + (from.lane + 0.5) * this.lane;
   }
 
   /** Draw a tile of any height from one picture, keeping its corners true. */
@@ -493,7 +605,7 @@ export class Stage {
       this.stamp(this.keyArt, x, hitY + 5 + dip, lane - 3, floor + 8, 1);
       if (this.lit[l] > 0.02 || this.down[l]) this.stamp(this.keyLight[light], x, hitY + 5 + dip, lane - 3, floor + 8, Math.max(this.lit[l], this.down[l] * 0.45));
       if (this.letters) {
-        this.write(keyName(LANE_KEYS[this.chart!.lanes as 4 | 8][l]), x + lane / 2 - 1.5, hitY + floor * 0.62 + dip, 17, "#4c4740", 1);
+        this.write(this.letters[l], x + lane / 2 - 1.5, hitY + floor * 0.62 + dip, 17, "#4c4740", 1);
       }
     }
   }
@@ -505,7 +617,7 @@ export class Stage {
       hit.age += dt;
       const { age } = hit;
       const cx = x0 + (hit.lane + 0.5) * lane;
-      if (age < 0.15) {
+      if (age < 0.15 && hit.h) {
         // Struck: squeezed towards the line, turned to light, gone.
         const k = age / 0.15;
         const wide = (lane - 8) * (1 + 0.08 * k);
@@ -710,7 +822,7 @@ export class Stage {
   private warm() {
     this.fresh = false;
     let i = 0;
-    for (const s of [this.wholeTile, this.tileArt, this.tileFlash, this.keyArt, this.veil, this.hum, this.dash, this.dots, ...this.glow, ...this.beam, ...this.lips, ...this.keyLight, ...this.tails, ...this.rings, ...this.starArt, ...this.heartArt, ...this.digits, ...this.points, ...this.words.values()]) this.g.drawImage(s, (i++ % 30) * 8, 0, 8, 8);
+    for (const s of [this.wholeTile, this.tileArt, this.tileFlash, this.keyArt, this.veil, this.hum, this.dash, this.dots, ...this.arrows, ...this.beads, ...this.glow, ...this.beam, ...this.lips, ...this.keyLight, ...this.tails, ...this.rings, ...this.starArt, ...this.heartArt, ...this.digits, ...this.points, ...this.words.values()]) this.g.drawImage(s, (i++ % 30) * 8, 0, 8, 8);
   }
 
   private paint() {
@@ -794,6 +906,32 @@ export class Stage {
       g.arc(18, 4, 4, 0, 7);
       g.fill();
     });
+    this.arrows = [1, -1].map((way) =>
+      make(26, 18, dpr, (g) => {
+        g.translate(13, 9);
+        g.scale(way, 1);
+        g.strokeStyle = "#1d2430";
+        g.lineWidth = 3.2;
+        g.lineCap = g.lineJoin = "round";
+        for (const x of [-8, 1]) {
+          g.moveTo(x, -6);
+          g.lineTo(x + 6, 0);
+          g.lineTo(x, 6);
+        }
+        g.stroke();
+      }),
+    );
+    this.beads = ["#e6ddcd", ...this.lights].map((c, i) =>
+      make(44, 44, dpr, (g) => {
+        g.fillStyle = c;
+        g.arc(22, 22, 21, 0, 7);
+        g.fill();
+        g.beginPath();
+        g.fillStyle = i ? "#ffffff" : "#1d2430";
+        g.arc(22, 22, i ? 10 : 5, 0, 7);
+        g.fill();
+      }),
+    );
     this.starArt = ["#4a505c", "#ffffff"].map((c) => make(40, 40, dpr, (g) => (star(g, 20, 20, 18), (g.fillStyle = c), g.fill())));
     this.heartArt = ["#f3ede2", "#ff7d74"].map((c) => make(36, 36, dpr, (g) => (heart(g, 18, 18, 12), (g.fillStyle = c), g.fill())));
     this.words.clear();
@@ -808,7 +946,7 @@ export class Stage {
     for (const c of this.lights) this.sprite("Perfect", c);
     for (const word of ["Great", "Good"]) this.sprite(word, "#e9e4da");
     this.sprite("Miss", "#ff9c94");
-    if (this.letters) for (const k of LANE_KEYS[lanes as 4 | 8]) this.sprite(keyName(k), "#4c4740");
+    if (this.letters) for (const k of this.letters) this.sprite(k, "#4c4740");
     for (const word of ["×2", "×3", "×4", "Faster"]) this.sprite(word, "#fff");
     this.keyArt = make(lane - 3, this.floor + 8, dpr, (g) => {
       const body = g.createLinearGradient(0, 0, 0, this.floor);

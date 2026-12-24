@@ -2,7 +2,7 @@
  * Everything the game remembers goes through this one interface, so an account
  * can take over later without the game noticing. For now it stays on the device.
  */
-import type { Level } from "./config.ts";
+import { LANE_KEYS, type LaneKeys, type Level } from "./config.ts";
 import type { Mode } from "./game.ts";
 
 export type Saved = {
@@ -17,8 +17,8 @@ export type Saved = {
   stars: number;
   combo: number;
 };
-export type Settings = { level: Level; speed: number; noFail: boolean; backing: number; offset: number; calm: boolean };
-export type Progress = { settings: Settings; best: Record<string, Saved>; loved: string[]; last: string | null; learned: boolean };
+export type Settings = { level: Level; speed: number; noFail: boolean; backing: number; offset: number; calm: boolean; keys: LaneKeys };
+export type Progress = { settings: Settings; best: Record<string, Saved>; loved: string[]; last: string | null; learned: boolean; slid: boolean };
 
 export interface ProgressStore {
   load(): Promise<Progress>;
@@ -26,7 +26,7 @@ export interface ProgressStore {
 }
 
 export const FRESH: Progress = {
-  settings: { level: "easy", speed: 1, noFail: false, backing: 1, offset: 0, calm: false }, best: {}, loved: [], last: null, learned: false,
+  settings: { level: "easy", speed: 1, noFail: false, backing: 1, offset: 0, calm: false, keys: LANE_KEYS }, best: {}, loved: [], last: null, learned: false, slid: false,
 };
 export const bestKey = (song: string, level: Level, mode: Mode = "song") => (mode === "endless" ? `${song}/${level}/endless` : `${song}/${level}`);
 

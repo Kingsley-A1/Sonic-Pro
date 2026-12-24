@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { checkChart, makeChart, type Chart } from "../lib/tiles/chart.ts";
+import { checkChart, makeChart, stats, type Chart } from "../lib/tiles/chart.ts";
 import { Clock, Pacer } from "../lib/tiles/clock.ts";
 import { Focus } from "../lib/tiles/focus.ts";
-import { LEVELS, LEVEL_IDS, type Level } from "../lib/tiles/config.ts";
+import { LANE_KEYS, LEVELS, LEVEL_IDS, SLIDE_SLACK, changeKey, laneKey, type Level } from "../lib/tiles/config.ts";
 import { Judge } from "../lib/tiles/judge.ts";
 import { checkSong, timer, type Song } from "../lib/tiles/song.ts";
 
@@ -17,6 +17,7 @@ function play(chart: Chart, off = 0, fps = 60) {
   const j = new Judge(chart, Infinity);
   const inputs = chart.tiles.flatMap((t) => [
     { at: t.at + off, lane: t.lane, down: true },
+    ...t.steps.map((s) => ({ at: s.at + off, lane: s.lane, down: true })),
     ...(t.hold ? [{ at: t.at + t.hold, lane: t.lane, down: false }] : []),
   ]).sort((a, z) => a.at - z.at);
   let i = 0;
@@ -57,7 +58,7 @@ test("every song makes fair tiles at every level, and perfect play scores 100%",
 test("no note of the tune is lost: every one is in a tile or follows one", () => {
   for (const s of songs) {
     for (const level of LEVEL_IDS) {
-      const n = makeChart(s, level).tiles.filter((t, i, all) => !(t.double && all[i - 1]?.double && all[i - 1].at === t.at)).reduce((x, t) => x + 1 + t.tail.length, 0);
+      const n = makeChart(s, level).tiles.filter((t, i, all) => !(t.double && all[i - 1]?.double && all[i - 1].at === t.at)).flatMap((t) => [t, ...t.steps]).reduce((x, t) => x + 1 + t.tail.length, 0);
       assert.equal(n, s.melody.length, `${s.id} ${level}`);
     }
   }
@@ -65,7 +66,7 @@ test("no note of the tune is lost: every one is in a tile or follows one", () =>
 
 test("harder levels have more tiles, or as many", () => {
   for (const s of songs) {
-    const n = LEVEL_IDS.map((l) => makeChart(s, l).tiles.length);
+    const n = LEVEL_IDS.map((l) => stats(makeChart(s, l)).tiles);
     assert.ok(n[0] <= n[1] && n[1] <= n[2] && n[2] <= n[3] * 1.05, `${s.id} ${n}`);
   }
 });
@@ -214,4 +215,60 @@ test("sharpness: slow phones soften and stay soft, battery savers and fast phone
   assert.equal(run((d) => 10 + 12 * d * d), 1);
   assert.equal(run((d, i) => (i === 400 ? 180 : 10 + 12 * d * d)), 1); // one freeze later changes nothing
   assert.equal(run((d) => Math.max(16.7, 7 * d * d)), 1.5);
+});
+
+const sliding = songs.map((s) => makeChart(s, "hard")).find((c) => c.tiles.some((t) => t.steps.length === 3))!;
+const ribbon = sliding.tiles.find((t) => t.steps.length === 3)!;
+/** A finger that lands on the slide, then is wherever `path` puts it. */
+function drag(path: [at: number, lane: number][], until = ribbon.end + 1) {
+  const j = new Judge(sliding, Infinity);
+  j.tick(ribbon.at - 0.05);
+  j.press(ribbon.lane, ribbon.at);
+  const seen: string[] = [];
+  let lane = ribbon.lane;
+  let i = 0;
+  for (let t = ribbon.at; t < until; t += 1 / 60) {
+    for (; i < path.length && path[i][0] <= t; i++) {
+      j.move(lane, path[i][1]);
+      lane = path[i][1];
+    }
+    for (const o of j.tick(t)) if ((o.kind === "step" || o.kind === "held") && o.tile === ribbon) seen.push(o.kind === "held" ? `end ${o.share.toFixed(2)}` : "step");
+  }
+  return { seen, slid: j.slid, lives: j.tally.lives };
+}
+test("a slide plays each note as the finger reaches it, early, late or in one quick swipe", () => {
+  const all = { seen: ["step", "step", "step", "end 1.00"], slid: 1, lives: Infinity };
+  for (const off of [-0.08, 0, SLIDE_SLACK - 0.03]) assert.deepEqual(drag(ribbon.steps.map((s) => [s.at + off, s.lane])), all);
+  assert.deepEqual(drag([[ribbon.at + 0.05, ribbon.steps[2].lane]]), all);
+});
+test("leaving a slide part way keeps what was played and costs no life", () => {
+  assert.deepEqual(drag([[ribbon.steps[0].at, ribbon.steps[0].lane]]).seen, ["step", "end 0.33"]);
+  assert.deepEqual(drag([]).seen, ["end 0.00"]);
+  const other = new Judge(sliding, 3);
+  other.tick(ribbon.at - 0.05);
+  const lives = other.tally.lives;
+  other.press(ribbon.lane, ribbon.at);
+  assert.equal(other.move(ribbon.lane + 9, ribbon.steps[0].lane), null); // a different finger
+  other.tick(ribbon.steps[0].at + SLIDE_SLACK + 0.001);
+  assert.equal(other.slide, null);
+  assert.equal(other.tally.lives, lives);
+});
+test("slides are found across the library, never on Easy, and stay a treat", () => {
+  for (const level of LEVEL_IDS) {
+    const charts = songs.map((s) => makeChart(s, level));
+    const having = charts.filter((c) => c.tiles.some((t) => t.steps.length)).length;
+    console.log(`${level}: slides in ${having} of 240 songs`);
+    if (level === "easy") assert.equal(having, 0);
+    else assert.ok(having > 60);
+    for (const c of charts) assert.ok(c.tiles.filter((t) => t.steps.length).length <= c.tiles.length / 4);
+  }
+});
+test("a lane's key can be changed; a key in use changes places; keys with a job are refused", () => {
+  const four = LANE_KEYS[4];
+  assert.deepEqual(changeKey(four, 0, { code: "KeyS", label: "S" }).map((k) => k.label), ["S", "F", "J", "K"]);
+  assert.deepEqual(changeKey(four, 0, four[3]).map((k) => k.label), ["K", "F", "J", "D"]);
+  assert.deepEqual(changeKey(four, 1, four[1]), four);
+  assert.deepEqual(laneKey({ code: "KeyQ", key: "a" }), { code: "KeyQ", label: "A" }); // a French keyboard
+  assert.equal(laneKey({ code: "Space", key: " " })!.label, "Space");
+  for (const key of ["Escape", "Tab", "Enter", "Shift", "F5"]) assert.equal(laneKey({ code: key, key }), null);
 });

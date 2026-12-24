@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { instrument } from "@/lib/instrument";
 import type { Room } from "@/lib/rooms";
 import { makeChart } from "@/lib/tiles/chart";
-import { LANE_KEYS, LEVELS, keyName } from "@/lib/tiles/config";
+import { LEVELS } from "@/lib/tiles/config";
 import { Game, type Phase, type Result } from "@/lib/tiles/game";
 import { Stage } from "@/lib/tiles/stage";
 import type { Settings } from "@/lib/tiles/store";
@@ -10,12 +10,12 @@ import { Stars } from "./bits";
 import type { Choice } from "./Tiles";
 
 type Props = {
-  choice: Choice; settings: Settings; room: Room; laptop: boolean; teaching: boolean;
+  choice: Choice; settings: Settings; room: Room; laptop: boolean; teaching: boolean; slid: boolean;
   /** Returns true if it beat the player's best. */
   onResult: (r: Result) => boolean; onNext: () => void; onClose: () => void;
 };
 
-export function Play({ choice, settings, room, laptop, teaching, onResult, onNext, onClose }: Props) {
+export function Play({ choice, settings, room, laptop, teaching, slid, onResult, onNext, onClose }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const game = useRef<Game | null>(null);
   const [phase, setPhase] = useState<Phase>("ready");
@@ -24,7 +24,9 @@ export function Play({ choice, settings, room, laptop, teaching, onResult, onNex
   const [hint, setHint] = useState(teaching);
   const report = useRef(onResult);
   report.current = onResult;
+  const [slideHint, setSlideHint] = useState(false);
   const lanes = LEVELS[settings.level].lanes;
+  const keys = settings.keys[lanes];
 
   useEffect(() => {
     const el = canvas.current!;
@@ -34,7 +36,7 @@ export function Play({ choice, settings, room, laptop, teaching, onResult, onNex
     void instrument.stage().then((audio) => {
       if (gone) return;
       const calm = settings.calm || matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const stage = new Stage(el, { light: room.light, calm, letters: laptop });
+      const stage = new Stage(el, { light: room.light, calm, letters: laptop ? keys.map((k) => k.label) : null });
       const chart = makeChart(choice.song, settings.level);
       let wait: ReturnType<typeof setTimeout>;
       const g = new Game(audio, stage, chart, {
@@ -49,21 +51,39 @@ export function Play({ choice, settings, room, laptop, teaching, onResult, onNex
       game.current = g;
       (window as { sonicTiles?: object }).sonicTiles = { game: g, stage, chart };
 
-      const fingers = new Map<number | string, number>();
+      // The first slide anyone meets comes with a word of help.
+      const watch = !slid && chart.tiles.some((t) => t.steps.length) ? setInterval(() => setSlideHint(g.slideNear && !g.judge.slid), 150) : undefined;
+
+      /** Each finger: the lane it pressed, which it will release, and the lane it is over now. */
+      const fingers = new Map<number, { pressed: number; over: number }>();
       const stampOf = (e: Event) => (Math.abs(performance.now() - e.timeStamp) < 250 ? e.timeStamp : performance.now());
       const down = (e: PointerEvent) => {
         const lane = stage.laneAt(e.offsetX);
         if (lane < 0) return;
-        fingers.set(e.pointerId, lane);
+        fingers.set(e.pointerId, { pressed: lane, over: lane });
         g.press(lane, stampOf(e));
+        try {
+          el.setPointerCapture(e.pointerId); // keep a drag that strays off the edge
+        } catch {
+          // the finger is already gone; the tap still counts
+        }
+      };
+      const move = (e: PointerEvent) => {
+        const finger = fingers.get(e.pointerId);
+        if (!finger) return;
+        const lane = stage.laneAt(e.offsetX);
+        if (lane < 0 || lane === finger.over) return;
+        g.move(finger.over, lane, stampOf(e));
+        finger.over = lane;
       };
       const up = (e: PointerEvent) => {
-        const lane = fingers.get(e.pointerId);
-        if (lane === undefined) return;
+        const finger = fingers.get(e.pointerId);
+        if (!finger) return;
         fingers.delete(e.pointerId);
-        g.release(lane, stampOf(e));
+        g.release(finger.pressed, stampOf(e));
+        if (finger.over !== finger.pressed) stage.lift(finger.over);
       };
-      const codes = LANE_KEYS[chart.lanes as 4 | 8];
+      const codes = keys.map((k) => k.code);
       const keyDown = (e: KeyboardEvent) => {
         if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         const lane = codes.indexOf(e.code);
@@ -80,6 +100,7 @@ export function Play({ choice, settings, room, laptop, teaching, onResult, onNex
       const size = new ResizeObserver(() => stage.resize());
       size.observe(el);
       el.addEventListener("pointerdown", down);
+      el.addEventListener("pointermove", move);
       el.addEventListener("pointerup", up);
       el.addEventListener("pointercancel", up);
       el.addEventListener("touchstart", still, { passive: false }); // no zoom, no magnifier
@@ -88,8 +109,10 @@ export function Play({ choice, settings, room, laptop, teaching, onResult, onNex
       addEventListener("keyup", keyUp);
       tidy = () => {
         clearTimeout(wait);
+        clearInterval(watch);
         size.disconnect();
         el.removeEventListener("pointerdown", down);
+        el.removeEventListener("pointermove", move);
         el.removeEventListener("pointerup", up);
         el.removeEventListener("pointercancel", up);
         el.removeEventListener("touchstart", still);
@@ -121,9 +144,12 @@ export function Play({ choice, settings, room, laptop, teaching, onResult, onNex
           <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z" /></svg>
         </button>
       )}
+      {slideHint && !hint && phase === "playing" && (
+        <p className="hint stay">{laptop ? "Arrows: press the first key, then roll across the keys along the ribbon" : "Arrows: press, then drag along the ribbon"}</p>
+      )}
       {hint && phase === "playing" && (
         <p className="hint">
-          {laptop ? <>Press {LANE_KEYS[lanes].map((k) => <kbd key={k}>{keyName(k)}</kbd>)} as each tile touches the line</> : "Tap a lane as its tile touches the line"}
+          {laptop ? <>Press {keys.map((k) => <kbd key={k.code}>{k.label}</kbd>)} as each tile touches the line</> : "Tap a lane as its tile touches the line"}
         </p>
       )}
       {phase === "paused" && (

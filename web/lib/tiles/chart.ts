@@ -1,16 +1,22 @@
 /** Turns a song into tiles for one level. The same song always gives the same tiles. */
-import { HOLD_FROM, LANE_REST, LEAD_IN, LEVELS, type Level } from "./config.ts";
+import { HOLD_FROM, LANE_REST, LEAD_IN, LEVELS, SLIDE_REST, SLIDE_STEP, type Level } from "./config.ts";
 import { timer, type Song } from "./song.ts";
 
 /** A sound at a moment in the song. */
 export type Sound = { at: number; length: number; pitches: number[] };
+/** One note along a slide: the finger should be in this lane at this moment. */
+export type Step = { at: number; lane: number; sound: Sound; tail: Sound[] };
 export type Tile = {
   id: number;
   at: number;
   lane: number;
-  type: "tap" | "hold";
+  type: "tap" | "hold" | "slide";
   /** Seconds a hold must be kept down; 0 for a tap. */
   hold: number;
+  /** Where a slide goes after its first note, one lane at a time in one direction. Empty for other tiles. */
+  steps: Step[];
+  /** When there is nothing left of it to play. */
+  end: number;
   /** True for each half of two tiles that land together. */
   double: boolean;
   /** What a hit plays. */
@@ -71,17 +77,27 @@ export function makeChart(song: Song, level: Level): Chart {
   });
 
   const lanes = chooseLanes(main, rules.lanes);
+  const runs = rules.slides ? findRuns(main, lanes, rules.lanes) : new Map<number, number>();
   const tiles: Tile[] = [];
   const free = new Array<number>(rules.lanes).fill(-Infinity);
-  main.forEach((n, i) => {
+  for (let i = 0; i < main.length; i++) {
+    const n = main[i];
+    const run = runs.get(i);
+    if (run) {
+      const steps = main.slice(i + 1, i + 1 + run).map((m, k) => ({ at: m.at, lane: lanes[i + 1 + k], sound: ring(m), tail: m.tail }));
+      tiles.push({ id: tiles.length, at: n.at, lane: lanes[i], type: "slide", hold: 0, steps, end: steps.at(-1)!.at, double: false, sound: ring(n), tail: n.tail, weight: n.weight });
+      free[lanes[i]] = n.at + LANE_REST;
+      for (const s of steps) free[s.lane] = s.at + LANE_REST;
+      i += run;
+      continue;
+    }
     const next = main[i + 1]?.at ?? Infinity;
     const lane = lanes[i];
     const room = Math.min(n.length, next - n.at - LANE_REST);
     const hold = rules.holds && !n.tail.length && room >= HOLD_FROM ? room : 0;
     const { tail, weight } = n;
     const tile: Tile = {
-      id: tiles.length, at: n.at, lane, type: hold ? "hold" : "tap", hold, double: false,
-      sound: { at: n.at, length: tail.length ? Math.min(n.length, tail[0].at - n.at) : n.length, pitches: n.pitches }, tail, weight,
+      id: tiles.length, at: n.at, lane, type: hold ? "hold" : "tap", hold, steps: [], end: n.at + hold, double: false, sound: ring(n), tail, weight,
     };
     tiles.push(tile);
     // Two hands together on the strongest long notes.
@@ -95,7 +111,7 @@ export function makeChart(song: Song, level: Level): Chart {
       }
     }
     free[lane] = n.at + hold + LANE_REST;
-  });
+  }
 
   const lastSound = Math.max(...[...melody, ...backing].map((n) => n.at + n.length));
   const beatTimes: number[] = [];
@@ -105,6 +121,43 @@ export function makeChart(song: Song, level: Level): Chart {
     level, lanes: rules.lanes, tiles, intro: song.intro.map(sound), backing, beats: beatTimes,
     start: opens - LEAD_IN, end: lastSound + 0.8,
   };
+}
+
+/** How a note sounds: it gives way to any quick notes that follow it. */
+const ring = ({ at, length, pitches, tail }: Sound & { tail: Sound[] }): Sound => ({ at, length: tail.length ? Math.min(length, tail[0].at - at) : length, pitches });
+
+/**
+ * Finds quick runs that climb or fall and lays each across neighbouring lanes.
+ * Returns where each run starts and how many notes follow; moves `lanes` to fit.
+ */
+function findRuns(notes: Sound[], lanes: number[], count: number) {
+  const runs = new Map<number, number>();
+  const longest = count === 4 ? 3 : 5;
+  const way = (i: number) => Math.sign(notes[i + 1].pitches[0] - notes[i].pitches[0]);
+  let rest = 0;
+  for (let i = 0; i < notes.length; i++) {
+    let run = 0;
+    if (rest >= SLIDE_REST) while (run < longest && i + run + 1 < notes.length && way(i) && way(i + run) === way(i) && notes[i + run + 1].at - notes[i + run].at <= SLIDE_STEP) run++;
+    if (run < 2) {
+      rest++;
+      continue;
+    }
+    const d = way(i);
+    const [lo, hi] = d > 0 ? [0, count - 1 - run] : [run, count - 1];
+    let start = Math.min(hi, Math.max(lo, lanes[i]));
+    if (start === lanes[i - 1]) start = start < hi ? start + 1 : start > lo ? start - 1 : start;
+    for (let k = 0; k <= run; k++) lanes[i + k] = start + k * d;
+    const last = i + run;
+    // The finger ends up in the last lane, so the next tile goes elsewhere.
+    if (lanes[last + 1] === lanes[last]) {
+      const near = [lanes[last] + 1, lanes[last] - 1].filter((l) => l >= 0 && l < count);
+      lanes[last + 1] = near.find((l) => l !== lanes[last + 2]) ?? near[0];
+    }
+    runs.set(i, run);
+    rest = 0;
+    i = last;
+  }
+  return runs;
 }
 
 function place(times: number[], t: number) {
@@ -176,8 +229,10 @@ function chooseLanes(notes: Sound[], lanes: number) {
 }
 
 export function stats(c: Chart) {
-  const span = c.tiles.at(-1)!.at - c.tiles[0].at;
-  return { seconds: c.end, tiles: c.tiles.length, perSecond: c.tiles.length / Math.max(1, span) };
+  const last = c.tiles.at(-1)!;
+  const span = (last.steps.at(-1)?.at ?? last.at) - c.tiles[0].at;
+  const tiles = c.tiles.reduce((n, t) => n + 1 + t.steps.length, 0); // each note of a slide is one more thing to play
+  return { seconds: c.end, tiles, perSecond: tiles / Math.max(1, span) };
 }
 
 /** What a chart must never do. Returns the first problem found. */
@@ -189,6 +244,14 @@ export function checkChart(c: Chart): string | null {
     if (t.at < free[t.lane]) return `tile ${i} overlaps the one before it`;
     if (c.tiles.filter((o) => Math.abs(o.at - t.at) < 0.001).length > 2) return `more than two tiles at once at ${t.at.toFixed(2)}`;
     free[t.lane] = t.at + t.hold + 0.05;
+    for (const [k, s] of t.steps.entries()) {
+      const before = t.steps[k - 1] ?? t;
+      if (!(s.lane >= 0 && s.lane < c.lanes) || s.lane - before.lane !== Math.sign(t.steps[0].lane - t.lane)) return `slide ${i} leaves its path`;
+      if (s.at <= before.at) return `slide ${i} is out of order`;
+      if (s.at < free[s.lane]) return `slide ${i} crosses another tile`;
+      free[s.lane] = s.at + 0.05;
+    }
+    if (t.steps.length && c.tiles[i + 1]?.at <= t.end) return `tile ${i + 1} lands during a slide`;
   }
   return null;
 }

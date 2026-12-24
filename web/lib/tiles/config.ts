@@ -10,14 +10,15 @@ export const LEVELS: Record<Level, {
   lives: number;
   holds: boolean;
   doubles: boolean;
+  slides: boolean;
   windows: Record<Grade, number>;
   /** Tiles are never closer together than this; quicker notes ride along with the tile before them. */
   gap: number;
 }> = {
-  easy: { name: "Easy", lanes: 4, travel: 2.4, lives: 5, holds: false, doubles: false, windows: { perfect: 0.07, great: 0.13, good: 0.2 }, gap: 0.42 },
-  normal: { name: "Normal", lanes: 4, travel: 1.8, lives: 3, holds: true, doubles: false, windows: { perfect: 0.05, great: 0.095, good: 0.15 }, gap: 0.27 },
-  hard: { name: "Hard", lanes: 4, travel: 1.3, lives: 3, holds: true, doubles: true, windows: { perfect: 0.04, great: 0.075, good: 0.115 }, gap: 0.19 },
-  expert: { name: "Expert", lanes: 8, travel: 1.3, lives: 1, holds: true, doubles: true, windows: { perfect: 0.04, great: 0.075, good: 0.115 }, gap: 0.14 },
+  easy: { name: "Easy", lanes: 4, travel: 2.4, lives: 5, holds: false, doubles: false, slides: false, windows: { perfect: 0.07, great: 0.13, good: 0.2 }, gap: 0.42 },
+  normal: { name: "Normal", lanes: 4, travel: 1.8, lives: 3, holds: true, doubles: false, slides: true, windows: { perfect: 0.05, great: 0.095, good: 0.15 }, gap: 0.27 },
+  hard: { name: "Hard", lanes: 4, travel: 1.3, lives: 3, holds: true, doubles: true, slides: true, windows: { perfect: 0.04, great: 0.075, good: 0.115 }, gap: 0.19 },
+  expert: { name: "Expert", lanes: 8, travel: 1.3, lives: 1, holds: true, doubles: true, slides: true, windows: { perfect: 0.04, great: 0.075, good: 0.115 }, gap: 0.14 },
 };
 export const LEVEL_IDS = Object.keys(LEVELS) as Level[];
 
@@ -26,6 +27,16 @@ export const POINTS: Record<Grade, number> = { perfect: 100, great: 70, good: 40
 export const HOLD_POINTS = 50;
 /** Letting go this close to the end still counts as the whole hold. */
 export const HOLD_SLACK = 0.18;
+/** Each note reached along a slide. */
+export const SLIDE_POINTS = 50;
+/** A finger may trail a slide by this much before the slide is lost. */
+export const SLIDE_SLACK = 0.16;
+/** A slide's notes are handed to the audio clock this early, so they sound exactly on time. */
+export const SLIDE_AHEAD = 0.05;
+/** Notes of a run further apart than this are tiles of their own. */
+export const SLIDE_STEP = 0.42;
+/** Plain tiles between one slide and the next, so slides stay a treat. */
+export const SLIDE_REST = 4;
 export const MULTIPLIERS: [combo: number, times: number][] = [[50, 4], [25, 3], [10, 2], [0, 1]];
 export const STARS = [0.6, 0.8, 0.95];
 
@@ -41,11 +52,24 @@ export const ENDLESS_STEP = 1.05; // each time round is this much faster
 export const PUMP_MS = 25; // how often the backing is topped up
 export const AHEAD = 0.12; // how far ahead it is handed to the audio clock
 
-export const LANE_KEYS: Record<4 | 8, string[]> = {
-  4: ["KeyD", "KeyF", "KeyJ", "KeyK"],
-  8: ["KeyA", "KeyS", "KeyD", "KeyF", "KeyJ", "KeyK", "KeyL", "Semicolon"],
-};
-export const keyName = (code: string) => (code === "Semicolon" ? ";" : code.replace("Key", ""));
+/** A key by its place on the keyboard, and what is printed on it. */
+export type LaneKey = { code: string; label: string };
+export type LaneKeys = Record<4 | 8, LaneKey[]>;
+const row = (letters: string) => [...letters].map((label) => ({ code: label === ";" ? "Semicolon" : `Key${label}`, label }));
+export const LANE_KEYS: LaneKeys = { 4: row("DFJK"), 8: row("ASDFJKL;") };
+
+const NAMES: Record<string, string> = { Space: "Space", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Backspace: "⌫" };
+/** The key that was pressed, or null for keys that must keep their own job. */
+export function laneKey(e: { code: string; key: string }): LaneKey | null {
+  if (NAMES[e.code]) return { code: e.code, label: NAMES[e.code] };
+  if (!e.code || [...e.key].length !== 1) return null; // Escape, Tab, Enter, Shift, F5…
+  return { code: e.code, label: e.key.toUpperCase() };
+}
+/** Give a lane a new key. A key already in use changes places, so no lane is ever left without one. */
+export function changeKey(keys: LaneKey[], lane: number, key: LaneKey) {
+  const other = keys.findIndex((k) => k.code === key.code);
+  return keys.map((k, i) => (i === lane ? key : i === other ? keys[lane] : k));
+}
 
 export const multiplier = (combo: number) => MULTIPLIERS.find(([from]) => combo >= from)![1];
 export const starsFor = (accuracy: number) => STARS.filter((s) => accuracy >= s - 1e-9).length;

@@ -42,7 +42,7 @@ export default function Tiles({ room, laptop }: { room: Room; laptop: boolean })
     const key = bestKey(choice.entry.id, r.level, r.mode);
     const old = progress.best[key];
     const better = r.counted && (!old || r.tally.score > old.score);
-    const change: Partial<Progress> = { learned: true };
+    const change: Partial<Progress> = { learned: true, slid: progress.slid || r.slid };
     if (better) {
       change.best = {
         ...progress.best,
@@ -115,10 +115,10 @@ export default function Tiles({ room, laptop }: { room: Room; laptop: boolean })
       </ul>
 
       {open && <Setup key={open.id} entry={open} settings={progress.settings} best={progress.best} set={set} onPlay={begin} onClose={() => setOpen(null)} />}
-      {settings && <TileSettings settings={progress.settings} set={set} onClose={() => setSettings(false)} />}
+      {settings && <TileSettings laptop={laptop} settings={progress.settings} set={set} onClose={() => setSettings(false)} />}
       {playing && (
         <Play
-          choice={playing} settings={progress.settings} room={room} laptop={laptop} teaching={!progress.learned}
+          choice={playing} settings={progress.settings} room={room} laptop={laptop} teaching={!progress.learned} slid={progress.slid}
           onResult={(r) => finish(playing, r)} onNext={next} onClose={() => setPlaying(null)}
         />
       )}
