@@ -8,7 +8,7 @@
  */
 import {
   AddEquation, BoxGeometry, BufferAttribute, CanvasTexture, Color, DirectionalLight, Group, Mesh, CustomBlending, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, OneFactor, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Raycaster, Scene,
+  MeshStandardMaterial, RepeatWrapping, NeutralToneMapping, OneFactor, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Raycaster, Scene,
   ShadowMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, ZeroFactor, type Texture,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -16,16 +16,20 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import type { Room } from "./rooms.ts";
 
 const W = 1;
-const GAP = 0.09;
+const GAP = 0.03;
 const H = 0.62;
-const WALL = 0.24;
-const TRAVEL = 0.13; // radians
-const REST = 0.42; // light between the keys when nothing is played
+/** The ivory plate on top of each key. It reaches a little past the wood below, as on a real piano. */
+const PLATE = 0.13;
+const LIP = 0.045;
+const WALL = 0.2;
+const TRAVEL = 0.085; // radians
+const REST = 0.3; // light between the keys when nothing is played
 const RIPPLE_SPEED = 13; // keys per second
 
 type Key = {
   pivot: Group;
   cap: Mesh<RoundedBoxGeometry, MeshStandardMaterial>;
+  tint: Color;
   label: Mesh<PlaneGeometry, MeshBasicMaterial>;
   row: number;
   angle: number;
@@ -71,7 +75,17 @@ export class KeyScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     const pmrem = new PMREMGenerator(this.renderer);
-    this.env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room3d = new RoomEnvironment();
+    // Two window panes, placed where the polished key tops reflect them towards the player.
+    for (const [angle, thick] of [[57.2, 0.42], [60.2, 0.16]]) {
+      const a = (angle * Math.PI) / 180;
+      const pane = new Mesh(new BoxGeometry(22, thick, 0.1), new MeshBasicMaterial({ color: new Color(16, 15.4, 14.4) }));
+      pane.position.set(0, 12 * Math.sin(a), -12 * Math.cos(a));
+      pane.rotation.set(a, 0, 0.05);
+      room3d.add(pane);
+    }
+    this.env = pmrem.fromScene(room3d, 0.008).texture;
+    room3d.dispose();
     pmrem.dispose();
     this.scene.environment = this.env;
 
@@ -114,7 +128,7 @@ export class KeyScene {
     this.applySize();
     this.camera.aspect = w / h;
     const two = w / h < 1.15;
-    const depth = two ? Math.min(3.1, Math.max(2, (4.6 * h) / w / 2 - 0.5)) : Math.min(4, Math.max(2.9, (8.6 * h) / w));
+    const depth = two ? Math.min(3.6, Math.max(2, (4.5 * h) / w / 2 - 0.3)) : Math.min(4.7, Math.max(2.9, (9.4 * h) / w));
     if (two !== this.twoRows || Math.abs(depth - this.depth) > 0.15) this.build(two, depth);
     this.frame();
     // Resizing wipes the canvas; draw now rather than show a blank frame.
@@ -153,9 +167,16 @@ export class KeyScene {
     const outL = length + 2 * WALL + 0.1;
     part(outW, 0.3, outL, 0, -0.2, 0);
     for (const s of [-1, 1]) part(WALL, 0.66, outL, s * (outW - WALL) * 0.5, 0, 0);
-    part(outW, 0.66, WALL, 0, 0, -(outL - WALL) / 2);
-    part(outW, 0.4, WALL, 0, -0.13, (outL - WALL) / 2);
+    part(outW, 1.5, WALL, 0, 0.42, -(outL - WALL) / 2); // the fallboard
+    part(outW, 0.56, WALL, 0, -0.05, (outL - WALL) / 2);
     if (two) part(outW, 0.5, WALL * 0.8, 0, -0.08, 0);
+    // The strip of felt the keys disappear under.
+    for (let row = 0; row < rows; row++) {
+      const felt = new Mesh(new BoxGeometry(width + 0.08, 0.07, 0.07), new MeshStandardMaterial({ color: this.room.felt, roughness: 1 }));
+      felt.position.set(0, H / 2 + 0.33, -length / 2 + row * rowPitch + 0.01);
+      felt.castShadow = felt.receiveShadow = true;
+      this.body.add(felt);
+    }
 
     const floor = new Mesh(new PlaneGeometry(60, 60), new ShadowMaterial({ opacity: this.room.shadow }));
     floor.rotation.x = -Math.PI / 2;
@@ -175,26 +196,37 @@ export class KeyScene {
         this.body.add(mesh);
         this.bands.push({ mesh, first: two && row === 0 ? 4 : 0, power });
       };
-      band(depth + 0.34, -0.03, z + depth / 2, 1, null);
-      band(0.5, two && row === 0 ? 0.18 : 0.08, z + depth + 0.12, 0.5, softSeam());
+      band(depth + 0.1, -0.03, z + depth / 2, 1, null);
+      band(0.5, two && row === 0 ? 0.18 : 0.08, z + depth + 0.1, 0.22, softSeam());
     }
 
-    const shape = new RoundedBoxGeometry(W, H, depth, 6, 0.13);
-    dish(shape, depth);
+    const plate = new RoundedBoxGeometry(W, PLATE, depth, 5, 0.04);
+    const stem = new RoundedBoxGeometry(W - 0.03, H - PLATE, depth - LIP, 3, 0.02);
+    const ivory = ivoryGrain();
+    const glow = keyLight();
     for (let i = 0; i < 8; i++) {
       const row = two ? (i < 4 ? 1 : 0) : 0; // low notes nearest the player
       const pivot = new Group();
       const z = -length / 2 + row * rowPitch;
       pivot.position.set((i % cols) * (W + GAP) - width / 2 + W / 2, 0.32, z);
-      const cap = new Mesh(shape, new MeshStandardMaterial({ color: this.keyColor, roughness: 0.3, emissive: this.lightColor, emissiveIntensity: 0 }));
-      cap.position.set(0, 0, depth / 2);
-      cap.castShadow = cap.receiveShadow = true;
-      const label = new Mesh(new PlaneGeometry(0.8, 1.1), new MeshBasicMaterial({ transparent: true, toneMapped: false, depthWrite: false }));
+      // No two keys are cut from the same piece: each has its own stretch of grain and a hair's difference in colour.
+      const grainHere = ivory.clone();
+      grainHere.offset.x = (i * 0.37) % 1;
+      const tint = this.keyColor.clone().multiplyScalar(1 - 0.022 * ((i * 5) % 4) / 3);
+      const cap = new Mesh(plate, new MeshStandardMaterial({
+        color: tint, map: grainHere, roughness: 0.13, envMapIntensity: 1.5,
+        emissive: this.lightColor, emissiveMap: glow, emissiveIntensity: 0,
+      }));
+      cap.position.set(0, (H - PLATE) / 2, depth / 2);
+      const under = new Mesh(stem, new MeshStandardMaterial({ color: tint.clone().multiplyScalar(0.8), roughness: 0.5 }));
+      under.position.set(0, -PLATE / 2, (depth - LIP) / 2);
+      for (const m of [cap, under]) m.castShadow = m.receiveShadow = true;
+      const label = new Mesh(new PlaneGeometry(0.62, 0.8525), new MeshBasicMaterial({ transparent: true, toneMapped: false, depthWrite: false }));
       label.rotation.x = -Math.PI / 2;
-      label.position.set(0, H / 2 + 0.004, depth - 0.66);
-      pivot.add(cap, label);
+      label.position.set(0, H / 2 + 0.004, depth - 0.52);
+      pivot.add(cap, under, label);
       this.body.add(pivot);
-      this.keys.push({ pivot, cap, label, row, angle: 0, speed: 0, target: 0, glow: 0, light: 0 });
+      this.keys.push({ pivot, cap, tint, label, row, angle: 0, speed: 0, target: 0, glow: 0, light: 0 });
     }
     this.paintLabels();
   }
@@ -207,7 +239,7 @@ export class KeyScene {
     const dir = new Vector3(0, this.twoRows ? 2.1 : 1.75, 1).normalize();
     const aim = new Vector3();
     this.camera.updateProjectionMatrix();
-    const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((z) => [-0.36, 0.62].map((y) => new Vector3(x * hw, y, z * hl))));
+    const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((z) => (z < 0 ? [-0.36, 1.17] : [-0.36, 0.62]).map((y) => new Vector3(x * hw, y, z * hl))));
     const place = (d: number) => {
       this.camera.position.copy(dir).multiplyScalar(d).add(aim);
       this.camera.lookAt(aim);
@@ -338,8 +370,8 @@ export class KeyScene {
       const pulse = breathing ? 0.86 + 0.14 * Math.sin(now / 260) : 1;
       const goal = isNext ? pulse : k.target ? 0.5 : 0;
       k.glow += (goal - k.glow) * Math.min(1, dt * (goal > k.glow ? 22 : 9));
-      k.cap.material.color.lerpColors(this.keyColor, this.lightColor, k.glow);
-      k.cap.material.emissiveIntensity = k.glow * this.room.keyGlow;
+      k.cap.material.color.lerpColors(k.tint, this.lightColor, k.glow * 0.25);
+      k.cap.material.emissiveIntensity = k.glow * (0.6 + this.room.keyGlow);
 
       let goalLight = REST + (isNext ? 0.5 : 0) + (k.target ? 0.5 : 0);
       for (const rp of this.ripples) {
@@ -404,8 +436,10 @@ export class KeyScene {
     this.body.traverse((o) => {
       if (!(o instanceof Mesh)) return;
       o.geometry.dispose();
-      (o.material as MeshBasicMaterial).map?.dispose();
-      (o.material as MeshBasicMaterial).dispose();
+      const m = o.material as MeshStandardMaterial;
+      m.map?.dispose();
+      m.emissiveMap?.dispose();
+      m.dispose();
     });
     this.body.clear();
     this.keys = [];
@@ -420,16 +454,51 @@ export class KeyScene {
   }
 }
 
-/** Press a shallow finger dish into the top of the key. */
-function dish(g: BoxGeometry, depth: number) {
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    if (p.getY(i) < H * 0.3) continue;
-    const x = p.getX(i) / (W / 2);
-    const z = p.getZ(i) / (depth / 2);
-    p.setY(i, p.getY(i) - 0.03 * Math.max(0, 1 - x * x) * Math.max(0, 1 - z ** 6));
-  }
-  g.computeVertexNormals();
+/** Light rising from inside a key: strongest at the player's end, gone before the back. */
+const keyLight = () =>
+  painted(4, 128, (g) => {
+    const up = g.createLinearGradient(0, 128, 0, 0);
+    for (let i = 0; i <= 8; i++) {
+      const v = Math.round(255 * (1 - i / 8) ** 1.7);
+      up.addColorStop(i / 8, `rgb(${v},${v},${v})`);
+    }
+    g.fillStyle = up;
+    g.fillRect(0, 0, 4, 128);
+  });
+
+/** Ivory: fine lines running the length of the key, a few broader bands, and tiny pores. */
+function ivoryGrain() {
+  const t = painted(512, 512, (g) => {
+    g.fillStyle = "#fffefb";
+    g.fillRect(0, 0, 512, 512);
+    let seed = 23;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const line = (x: number, width: number, colour: string, bend: number) => {
+      const phase = rand() * 6;
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      // Drawn on both sides, so the pattern joins up with itself.
+      for (const side of [-512, 0, 512]) {
+        g.beginPath();
+        for (let y = 0; y <= 512; y += 16) g.lineTo(x + side + Math.sin((y / 512) * 2 * Math.PI + phase) * bend, y);
+        g.stroke();
+      }
+    };
+    for (let i = 0; i < 16; i++) line(rand() * 512, 14 + rand() * 40, `rgba(196,176,140,${0.008 + rand() * 0.014})`, 14);
+    for (let i = 0; i < 170; i++) line(rand() * 512, 0.7 + rand() * 1.3, rand() > 0.35 ? `rgba(150,128,92,${0.01 + rand() * 0.024})` : `rgba(255,255,255,${0.1 + rand() * 0.2})`, 5);
+    for (let i = 0; i < 500; i++) {
+      g.fillStyle = `rgba(120,100,70,${0.02 + rand() * 0.04})`;
+      g.fillRect(rand() * 512, rand() * 512, 1, 2 + rand() * 7);
+    }
+    // The far end sits in the shade of the fallboard; a soft window reflection crosses the middle.
+    const shade = g.createLinearGradient(0, 0, 0, 512);
+    for (const [at, dark] of [[0, 0.62], [0.05, 0.4], [0.16, 0.2], [0.34, 0.09], [0.6, 0.02], [1, 0.05]]) shade.addColorStop(at, `rgba(58,42,30,${dark})`);
+    g.fillStyle = shade;
+    g.fillRect(0, 0, 512, 512);
+  });
+  t.wrapS = RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
 }
 
 /**

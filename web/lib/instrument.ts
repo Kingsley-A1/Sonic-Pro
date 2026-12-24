@@ -42,6 +42,10 @@ export type Status = {
 const LEFT_HAND = 0.3;
 /** Notes are handed to the audio clock this far ahead, so a busy screen can't make the rhythm stumble. */
 const AHEAD = 0.09;
+/** Sound handed to the speaker at a time, in seconds. A device that can't keep up crackles, so it gets the next size. */
+const BUFFERS = [0.02, 0.035, 0.05];
+const BUFFER_KEY = "sonic-piano:buffer";
+type Watched = AudioContext & { playbackStats?: { underrunEvents: number } };
 const TIPS_KEY = "sonic-piano:tips";
 
 class Instrument {
@@ -92,7 +96,8 @@ class Instrument {
     // iOS: play even when the ring switch is on silent, like any music app.
     const nav = navigator as Navigator & { audioSession?: { type: string } };
     if (nav.audioSession) nav.audioSession.type = "playback";
-    const ctx = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
+    const ctx = (this.ctx = new AudioContext({ latencyHint: BUFFERS[this.bufferSize()] }));
+    this.watchForGaps(ctx);
     const engine = (this.engine = new PianoEngine(ctx));
     engine.tone = this.status.tone;
     engine.output.connect(ctx.destination);
@@ -110,6 +115,33 @@ class Instrument {
         if (done === total) this.set({ load: "ready", progress: 1, missing });
       },
     }).catch(() => {});
+  }
+  private bufferSize() {
+    try {
+      return Math.min(BUFFERS.length - 1, Math.max(0, Number(localStorage.getItem(BUFFER_KEY)) || 0));
+    } catch {
+      return 0;
+    }
+  }
+  /** Where the browser reports gaps in the sound, remember to start with a safer buffer next time. */
+  private watchForGaps(ctx: Watched) {
+    if (!ctx.playbackStats) return;
+    const size = this.bufferSize();
+    let before = -1;
+    let gaps = 0;
+    const timer = setInterval(() => {
+      const now = ctx.playbackStats!.underrunEvents;
+      // Only gaps someone could have heard: while playing, and not while the page was still starting.
+      if (before >= 0 && performance.now() - this.lastPress < 5000 && this.lastPress) gaps += now - before;
+      before = now;
+      if (gaps < 3) return;
+      clearInterval(timer);
+      try {
+        localStorage.setItem(BUFFER_KEY, String(Math.min(BUFFERS.length - 1, size + 1)));
+      } catch {
+        // private browsing
+      }
+    }, 4000);
   }
   /** A good moment for heavy work: the first sound has arrived and nobody is mid-phrase. Never waits for long. */
   async lull() {

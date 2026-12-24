@@ -231,6 +231,12 @@ export function Piano() {
         <Tiles room={room} laptop={laptop} />
       ) : (
         <>
+          <section className="controls" aria-label="Controls">
+            <Tabs tab={tab} setTab={setTab} recording={status.recording === "on"} />
+            <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} key={tab}>
+              <div>{panels[tab]}</div>
+            </div>
+          </section>
           <Message
             status={status}
             said={said}
@@ -249,13 +255,6 @@ export function Piano() {
           ) : (
             <FullPiano notes={inView} base={base} shifts={shifts} setBase={setBase} following={!!song} letters={laptop ? letters : null} />
           )}
-
-          <footer className="controls">
-            <Tabs tab={tab} setTab={setTab} recording={status.recording === "on"} />
-            <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} key={tab}>
-              <div>{panels[tab]}</div>
-            </div>
-          </footer>
         </>
       )}
     </main>

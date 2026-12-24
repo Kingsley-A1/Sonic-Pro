@@ -20,7 +20,7 @@ export const LAYER_COUNT = 4;
 /** Strike strength (0..1) at which each recorded layer is played unaltered. */
 const LAYER_CENTRE = [0.2, 0.45, 0.7, 0.95];
 const FIRST_UNDAMPED = 90;
-const MAX_VOICES = 48;
+const MAX_VOICES = 40;
 
 type Recording = { root: number; layer: number; buffer: AudioBuffer };
 type Voice = {
@@ -65,7 +65,8 @@ export class PianoEngine {
   readonly output: GainNode;
   private ctx: BaseAudioContext;
   private bus: GainNode;
-  private clip: AudioNode;
+  /** Everything that sounds, before it is fitted to the speaker. */
+  private mix: GainNode;
   private manifest: Manifest | null = null;
   private target: number[][] = [];
   private notes: Recording[] = [];
@@ -76,6 +77,9 @@ export class PianoEngine {
   private held = new Set<number>();
   private pedal = false;
   private strings: ConvolverNode | null = null;
+  /** Opens and closes the way to the open strings. Switching it at once would tick. */
+  private lid: GainNode | null = null;
+  private closing: ReturnType<typeof setTimeout> | undefined;
   tone: ToneId = "grand";
 
   constructor(ctx: BaseAudioContext) {
@@ -88,13 +92,37 @@ export class PianoEngine {
     room.buffer = makeRoom(ctx);
     const wet = ctx.createGain();
     wet.gain.value = 0.2;
-    // Soft clip instead of a DynamicsCompressor, whose look-ahead adds latency.
-    const clip = ctx.createWaveShaper();
-    clip.curve = softClip();
-    this.bus.connect(clip);
-    this.bus.connect(room).connect(wet).connect(clip);
-    clip.connect(this.output);
-    this.clip = clip;
+    // Always stereo: a bus that flips between one and two channels can tick inside the reverb.
+    this.bus.channelCount = 2;
+    this.bus.channelCountMode = "explicit";
+    const mix = (this.mix = ctx.createGain());
+    this.bus.connect(mix);
+    this.bus.connect(room).connect(wet).connect(mix);
+
+    // Many notes at once add up to more than a speaker can play, and cut-off peaks crackle.
+    // So listen to how full the sound is and turn it down to fit, like a hand on the volume.
+    // Not a DynamicsCompressor: its look-ahead would make every key answer later.
+    const rectify = ctx.createWaveShaper();
+    rectify.curve = curve((x) => Math.abs(x));
+    const smooth = ctx.createBiquadFilter();
+    smooth.type = "lowpass";
+    smooth.frequency.value = 9;
+    smooth.Q.value = -6; // dB; settles without overshooting
+    const ease = ctx.createWaveShaper();
+    ease.curve = curve(easeOff);
+    const listen = ctx.createGain();
+    listen.channelCount = 1;
+    listen.channelCountMode = "explicit";
+    listen.gain.value = 1 / ROOMY;
+    const level = ctx.createGain();
+    mix.connect(listen).connect(rectify).connect(smooth).connect(ease).connect(level.gain);
+
+    // What still pokes out in the first instants of a big chord is rounded, never cut.
+    const fit = ctx.createGain();
+    fit.gain.value = 1 / ROOMY;
+    const round = ctx.createWaveShaper();
+    round.curve = curve((x) => shoulder(x * ROOMY));
+    mix.connect(level).connect(fit).connect(round).connect(this.output);
   }
 
   /** Work out the open-string resonance. Takes a moment on a phone, so call it while nothing is happening. */
@@ -104,7 +132,10 @@ export class PianoEngine {
     this.strings.buffer = makeSympathy(this.ctx);
     const halo = this.ctx.createGain();
     halo.gain.value = 0.22;
-    this.strings.connect(halo).connect(this.clip);
+    this.lid = this.ctx.createGain();
+    this.lid.gain.value = 0;
+    this.lid.connect(this.strings);
+    this.strings.connect(halo).connect(this.mix);
     return this.strings;
   }
 
@@ -204,8 +235,12 @@ export class PianoEngine {
     if (this.pedal === down) return;
     this.pedal = down;
     // Connected only while the pedal is down, so it costs nothing the rest of the time.
-    if (down) return void this.bus.connect(this.prepare());
-    this.bus.disconnect(this.prepare());
+    this.prepare();
+    const lid = this.lid!;
+    clearTimeout(this.closing);
+    lid.gain.setTargetAtTime(down ? 1 : 0, when, 0.02);
+    if (down) return void this.bus.connect(lid);
+    this.closing = setTimeout(() => this.bus.disconnect(lid), 1000 * (when - this.ctx.currentTime) + 250);
     for (const v of this.voices) {
       if (!this.held.has(v.midi) && !v.released && v.release !== null) this.damp(v, when, v.release);
     }
@@ -352,14 +387,21 @@ function makeSympathy(ctx: BaseAudioContext) {
   return buf;
 }
 
-/** Straight line up to 0.7, then a smooth shoulder that never passes 1. */
-function softClip() {
-  const n = 4097;
-  const c = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
-    const a = Math.abs(x);
-    c[i] = Math.sign(x) * (a < 0.7 ? a : 0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25));
-  }
-  return c;
+/** How many times over full level the sound may go before a curve runs out. */
+const ROOMY = 6;
+/** Average loudness that is left alone. One note, or a gentle chord, stays under it. */
+const COMFORT = 0.1;
+/** How much to turn down (0 = nothing) for an average loudness, itself scaled by ROOMY. */
+export function easeOff(x: number) {
+  const over = (Math.abs(x) * ROOMY) / COMFORT;
+  return over <= 1 ? 0 : over ** -0.8 - 1;
+}
+/** Straight line up to 0.6, then a smooth shoulder that never passes 1. */
+export function shoulder(x: number) {
+  const a = Math.abs(x);
+  return Math.sign(x) * (a < 0.6 ? a : 0.6 + 0.38 * Math.tanh((a - 0.6) / 0.38));
+}
+function curve(f: (x: number) => number) {
+  const n = 8193;
+  return Float32Array.from({ length: n }, (_, i) => f((i / (n - 1)) * 2 - 1));
 }

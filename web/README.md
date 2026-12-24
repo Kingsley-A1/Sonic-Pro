@@ -45,6 +45,10 @@ Downloads that stall for 12 seconds are dropped and retried, and retried at once
 
 After the first visit the page opens from the phone itself. New versions download in the background and appear on the visit after that.
 
+## Sound level
+
+Many notes at once add up to more than a speaker can play. `engine.ts` measures how full the mix is and turns it down to fit (`easeOff`), then rounds what is left (`shoulder`). Never connect a sound straight to `output`: cut-off peaks are heard as crackling. If a browser reports gaps in the sound while someone plays, `instrument.ts` uses a larger buffer on the next visit.
+
 ## Tiles
 
 The third way to play. `components/tiles/` holds the screens and `lib/tiles/` the game, which never touches React while a song is playing.
