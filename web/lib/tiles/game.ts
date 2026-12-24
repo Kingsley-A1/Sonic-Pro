@@ -1,7 +1,7 @@
 /** One performance: the clock, the rules, the sound and the picture, kept in step. */
 import type { PianoEngine } from "../engine.ts";
 import type { Chart, Sound } from "./chart.ts";
-import { Clock } from "./clock.ts";
+import { Clock, Pacer } from "./clock.ts";
 import { AHEAD, ENDLESS_STEP, LEVELS, LEAD_IN, PUMP_MS, RESUME, type Level } from "./config.ts";
 import { Judge, type Outcome, type Tally } from "./judge.ts";
 import type { Stage } from "./stage.ts";
@@ -43,6 +43,13 @@ export class Game {
   private tails: Cue[] = [];
   private pump: ReturnType<typeof setInterval> | undefined;
   private frame = 0;
+  private pacer = new Pacer();
+  /** The device's own sound delay, smoothed: phones report it with a wobble the tiles would otherwise copy. */
+  private delay = 0;
+  /** After a pause the picture winds back to where the music resumes, rather than jumping. */
+  private glide = 0;
+  private glided = 1;
+  private lastFrame = 0;
   private start: number;
   private travel: number;
   private pausedAt = 0;
@@ -68,14 +75,18 @@ export class Game {
 
   /** Audio already on its way to the ear, plus how late this player's taps land. */
   private get lag() {
-    const out = this.ctx.outputLatency || this.ctx.baseLatency || 0;
-    return (Math.min(0.3, Math.max(0, out)) + this.options.offset) * this.clock.rate;
+    return (this.delay + this.options.offset) * this.clock.rate;
+  }
+  private get reported() {
+    return Math.min(0.3, Math.max(0, this.ctx.outputLatency || this.ctx.baseLatency || 0));
   }
 
   play() {
     if (this.phase === "playing") return;
     const from = this.phase === "paused" ? Math.max(this.start, this.pausedAt - RESUME * this.clock.rate) : this.start;
     this.clock.start(from, this.phase === "paused" ? this.clock.rate : this.options.rate, 0.05);
+    if (this.phase === "paused") [this.glide, this.glided] = [this.pausedAt - from, 0];
+    this.delay = this.reported;
     this.set("playing");
     this.pump = setInterval(this.feed, PUMP_MS);
     this.feed();
@@ -207,15 +218,22 @@ export class Game {
 
   // ---- the picture ----
 
-  private draw = () => {
+  private draw = (stamp: number) => {
     this.frame = requestAnimationFrame(this.draw);
     if (this.phase === "playing") {
       this.clock.sync();
+      this.delay += (this.reported - this.delay) * 0.02;
       const heard = this.clock.now() - this.lag;
       this.settle(this.judge.tick(heard));
       if (heard >= this.chart.end) this.lap();
     }
-    this.stage.draw(this.clock.now() - this.lag);
+    // Tiles are placed for the moment this picture will be seen: the next refresh.
+    const shown = this.pacer.next(stamp);
+    this.glided = Math.min(1, this.glided + Math.min(0.05, (shown - this.lastFrame) / 1000) / 0.6);
+    const k = this.glided;
+    const back = this.glide * (1 - k * k * (3 - 2 * k)); // sets off and arrives gently
+    this.lastFrame = shown;
+    this.stage.draw(this.clock.songAt(shown + this.pacer.period) - this.lag + back, shown);
   };
   private lap() {
     if (this.options.mode !== "endless") {

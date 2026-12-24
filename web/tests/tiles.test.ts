@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { checkChart, makeChart, type Chart } from "../lib/tiles/chart.ts";
-import { Clock } from "../lib/tiles/clock.ts";
+import { Clock, Pacer } from "../lib/tiles/clock.ts";
+import { Focus } from "../lib/tiles/focus.ts";
 import { LEVELS, LEVEL_IDS, type Level } from "../lib/tiles/config.ts";
 import { Judge } from "../lib/tiles/judge.ts";
 import { checkSong, timer, type Song } from "../lib/tiles/song.ts";
@@ -182,4 +183,35 @@ test("a faster lap begins without a gap", () => {
   clock.jump(10, -2, 1.05);
   assert.ok(Math.abs(clock.now() - (-2 + 0.004 * 1.05)) < 1e-9);
   assert.ok(Math.abs(clock.due(-2) - 10) < 1e-9);
+});
+
+test("a frame's place in time ignores the browser's noise, at any refresh rate", () => {
+  for (const hz of [30, 60, 90, 120]) {
+    const pacer = new Pacer();
+    const seen: number[] = [];
+    for (let i = 1; i < 600; i++) seen.push(pacer.next(1000 + (i * 1000) / hz + (i % 3) - 1)); // up to 1 ms out either way
+    const steps = seen.slice(200).map((t, i, all) => (i ? t - all[i - 1] : 1000 / hz)).map((d) => Math.abs(d - 1000 / hz));
+    assert.ok(Math.max(...steps) < 0.35, `${hz}: ${Math.max(...steps)}`);
+    assert.ok(Math.abs(seen.at(-1)! - (1000 + (599 * 1000) / hz)) < 2);
+  }
+});
+test("a missed frame moves tiles two steps, and a long stop starts afresh", () => {
+  const pacer = new Pacer();
+  let t = 0;
+  for (let i = 0; i < 100; i++) pacer.next((t += 1000 / 60));
+  const a = pacer.next((t += 1000 / 60));
+  assert.ok(Math.abs(pacer.next((t += 2000 / 60)) - a - 2000 / 60) < 0.1);
+  assert.equal(pacer.next((t += 5000)), t);
+});
+test("sharpness: slow phones soften and stay soft, battery savers and fast phones stay sharp", () => {
+  const run = (cost: (dpr: number, i: number) => number) => {
+    const f = new Focus();
+    for (let i = 0; i < 900; i++) f.frame(cost(Math.min(f.sharpest, 2), i), f.sharpest);
+    return f.sharpest;
+  };
+  assert.equal(run(() => 16.7), 2);
+  assert.equal(run(() => 33.3), 2); // held to 30 a second whatever is drawn
+  assert.equal(run((d) => 10 + 12 * d * d), 1);
+  assert.equal(run((d, i) => (i === 400 ? 180 : 10 + 12 * d * d)), 1); // one freeze later changes nothing
+  assert.equal(run((d) => Math.max(16.7, 7 * d * d)), 1.5);
 });

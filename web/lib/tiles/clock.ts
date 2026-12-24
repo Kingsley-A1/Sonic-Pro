@@ -23,7 +23,7 @@ export class Clock {
     const seen = this.times.audio() - this.times.page() / 1000;
     const off = seen - this.lead;
     // A big jump is real (the audio stopped and started); a small one is the clock's own step.
-    this.lead = Math.abs(off) > 0.08 ? seen : this.lead + off * 0.04;
+    this.lead = Math.abs(off) > 0.08 ? seen : this.lead + off * 0.01;
   }
   /** Audio time at a moment on the page's clock, such as an event's timestamp. */
   audioAt(pageMs: number) {
@@ -58,5 +58,28 @@ export class Clock {
   }
   get running() {
     return this.stopped === null;
+  }
+}
+
+/**
+ * Even steps from one picture to the next. Browsers report frame times with a
+ * little noise; tiles moved by those times shiver, so this counts whole screen
+ * refreshes instead and lets the noise average out.
+ */
+export class Pacer {
+  /** Milliseconds between refreshes, learned from the screen. */
+  period = 1000 / 60;
+  private at = 0;
+  private last = 0;
+
+  next(ms: number) {
+    const gap = ms - this.last;
+    this.last = ms;
+    if (gap <= 0 || gap > 100) return (this.at = ms);
+    if (gap < this.period * 1.5) this.period += (gap - this.period) * 0.08;
+    this.at += Math.max(1, Math.round(gap / this.period)) * this.period;
+    const off = ms - this.at;
+    this.at = Math.abs(off) > this.period * 0.6 ? ms : this.at + off * 0.08;
+    return this.at;
   }
 }

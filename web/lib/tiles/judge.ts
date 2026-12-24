@@ -19,6 +19,9 @@ export type Tally = {
   earned: number;
 };
 
+/** Shared by every frame in which nothing happened. */
+const NOTHING: Outcome[] = [];
+
 export class Judge {
   readonly chart: Chart;
   readonly tally: Tally;
@@ -70,18 +73,23 @@ export class Judge {
 
   /** Let time pass. Returns whatever it decided. */
   tick(at: number): Outcome[] {
-    const out: Outcome[] = [];
-    for (const tile of this.holding) if (tile && at >= tile.at + tile.hold) out.push(this.endHold(tile, at));
-    this.lanes.forEach((tiles, lane) => {
+    let out = NOTHING;
+    const note = (o: Outcome) => (out === NOTHING ? (out = [o]) : out.push(o));
+    for (let lane = 0; lane < this.lanes.length; lane++) {
+      const held = this.holding[lane];
+      if (held && at >= held.at + held.hold) note(this.endHold(held, at));
+    }
+    for (let lane = 0; lane < this.lanes.length; lane++) {
+      const tiles = this.lanes[lane];
       for (let t = tiles[this.next[lane]]; t && at - t.at > this.windows.good; t = tiles[this.next[lane]]) {
         this.next[lane]++;
         this.fate[t.id] = "miss";
         this.tally.counts.miss++;
         this.tally.combo = 0;
         this.tally.lives--;
-        out.push({ kind: "miss", tile: t });
+        note({ kind: "miss", tile: t });
       }
-    });
+    }
     return out;
   }
 

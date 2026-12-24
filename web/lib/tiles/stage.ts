@@ -5,6 +5,7 @@
  */
 import type { Chart, Tile } from "./chart.ts";
 import { LANE_KEYS, STARS, keyName, multiplier, type Grade } from "./config.ts";
+import { Focus } from "./focus.ts";
 import type { Judge, Outcome } from "./judge.ts";
 
 const IVORY = "#f7f1e4";
@@ -13,9 +14,13 @@ const FONT = '"Schibsted Grotesk Variable", system-ui, sans-serif';
 const LIGHTS = ["#ffb36b", "#ff6d8f", "#a884ff", "#54d9ff"];
 const WORDS: Record<Grade, string> = { perfect: "Perfect", great: "Great", good: "Good" };
 const SPARKS = 240;
+/** The room is all soft light, so it is mixed small and enlarged once. */
+const ROOM = 6;
+/** What was learned about this device while playing one song is kept for the next. */
+const focus = new Focus();
 
 type Sprite = HTMLCanvasElement;
-type Hit = { tile: Tile | null; lane: number; y: number; h: number; age: number; grade: Grade };
+type Hit = { lane: number; y: number; h: number; age: number; grade: Grade };
 
 export class Stage {
   /** For checking smoothness: frames drawn, and how many came late. */
@@ -26,8 +31,6 @@ export class Stage {
   private letters: boolean;
   private lights: string[];
   private dpr = 1;
-  private sharpest = 2;
-  private recent = 0;
   private w = 0;
   private h = 0;
   private x0 = 0;
@@ -50,6 +53,25 @@ export class Stage {
 
   // Painted once.
   private back!: Sprite;
+  private room!: Sprite;
+  private roomInk!: CanvasRenderingContext2D;
+  private wholeTile!: Sprite;
+  private tails: Sprite[] = [];
+  private rings: Sprite[] = [];
+  private hum!: Sprite;
+  private dash!: Sprite;
+  private dots!: Sprite;
+  private starArt: Sprite[] = [];
+  private heartArt: Sprite[] = [];
+  /** Digits in the combo's size and in the score's. */
+  private digits: Sprite[] = [];
+  private points: Sprite[] = [];
+  /** Real pixels per unit in painted type. */
+  private type = 1;
+  private digitWide: number[] = [];
+  private words = new Map<string, Sprite>();
+  private fresh = false;
+  private base = 0;
   private tileArt!: Sprite;
   private tileFlash!: Sprite;
   private keyArt!: Sprite;
@@ -61,7 +83,7 @@ export class Stage {
   private veil!: Sprite;
 
   // Things in motion.
-  private hits: Hit[] = Array.from({ length: 12 }, () => ({ tile: null, lane: 0, y: 0, h: 0, age: 9, grade: "good" as Grade }));
+  private hits: Hit[] = Array.from({ length: 12 }, () => ({ lane: 0, y: 0, h: 0, age: 9, grade: "good" as Grade }));
   private hitAt = 0;
   private lit = new Float32Array(8);
   private down = new Uint8Array(8);
@@ -76,6 +98,9 @@ export class Stage {
   private tier = 0;
   private mix = 0;
   private shown = 0;
+  private rolled = 0;
+  private dip = new Float32Array(8);
+  private near = new Float32Array(48);
   private starAge = [9, 9, 9];
   private stars = 0;
   private dim = 0;
@@ -92,6 +117,7 @@ export class Stage {
   }
 
   open(chart: Chart, judge: Judge, travel: number) {
+    focus.begin();
     this.chart = chart;
     this.judge = judge;
     this.travel = travel;
@@ -103,11 +129,9 @@ export class Stage {
 
   resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
-    if (!w || !h || !this.chart) return;
-    this.dpr = Math.min(this.sharpest, devicePixelRatio || 1);
-    this.canvas.width = Math.round(w * this.dpr);
-    this.canvas.height = Math.round(h * this.dpr);
+    if (!w || !h || !this.chart || (w === this.w && h === this.h)) return;
     [this.w, this.h] = [w, h];
+    this.focus();
     const css = getComputedStyle(this.canvas);
     this.top = parseFloat(css.getPropertyValue("--safe-top")) || 0;
     const { lanes } = this.chart;
@@ -117,7 +141,7 @@ export class Stage {
     this.beside = this.x0 >= 130;
     this.hitY = Math.round(h * 0.8);
     this.floor = h - this.hitY;
-    const base = Math.min(h * 0.19, Math.max(64, this.lane * 1.45));
+    const base = (this.base = Math.round(Math.min(h * 0.19, Math.max(64, this.lane * 1.45))));
     this.head = base * 0.62;
     this.pps = (this.hitY + base) / this.travel;
     // Close neighbours in a lane get shorter tiles, so there is always a gap to see.
@@ -130,6 +154,13 @@ export class Stage {
       next[t.lane] = t.at;
     }
     this.paint();
+  }
+
+  /** Set how many real pixels the picture has. The painted pieces stay as they are. */
+  private focus() {
+    this.dpr = Math.min(focus.sharpest, devicePixelRatio || 1);
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
   }
 
   laneAt(x: number) {
@@ -198,7 +229,12 @@ export class Stage {
 
   private burst(tile: Tile, grade: Grade, h = this.heights[tile.id]) {
     const y = this.hitY - (tile.at - this.lastT) * this.pps;
-    this.hits[this.hitAt] = { tile, lane: tile.lane, y: Number.isFinite(y) ? Math.min(this.hitY + 30, y) : this.hitY, h, age: 0, grade };
+    const hit = this.hits[this.hitAt];
+    hit.lane = tile.lane;
+    hit.y = Number.isFinite(y) ? Math.min(this.hitY + 30, y) : this.hitY;
+    hit.h = h;
+    hit.age = 0;
+    hit.grade = grade;
     this.hitAt = (this.hitAt + 1) % this.hits.length;
     this.throw(tile.lane, grade === "perfect" ? 18 : grade === "great" ? 8 : 0);
   }
@@ -222,50 +258,54 @@ export class Stage {
 
   // ---- every frame ----
 
-  draw(t: number) {
+  /** `t` is the song's time and `now` the page's, both for the moment this picture is seen. */
+  draw(t: number, now: number) {
     const { g, chart, judge } = this;
     if (!chart || !judge || !this.back) return;
-    const now = performance.now();
-    const dt = this.lastFrame ? Math.min(0.05, (now - this.lastFrame) / 1000) : 1 / 60;
+    const gap = this.lastFrame ? now - this.lastFrame : 1000 / 60;
+    const dt = Math.min(0.05, Math.max(0, gap / 1000));
     if (this.lastFrame) {
       this.pace.frames++;
-      if (now - this.lastFrame > 25) {
-        this.pace.late++;
-        this.recent++;
-      }
-      // A phone that can't keep up gets a slightly softer picture rather than a jerky one.
-      if (this.pace.frames % 45 === 0) {
-        if (this.recent > 15 && this.dpr > 1) {
-          this.sharpest = Math.max(1, this.dpr - 0.5);
-          this.resize();
-        }
-        this.recent = 0;
-      }
+      if (gap > 25) this.pace.late++;
+      if (focus.frame(gap, this.dpr)) this.focus();
     }
     this.lastFrame = now;
-    if (t < this.lastT - 0.5) this.first = 0; // wound back after a pause
+    if (t < this.lastT) this.first = 0; // winding back after a pause
     this.lastT = t;
     const { hitY, lane, x0, w, h } = this;
     const right = x0 + lane * chart.lanes;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.textAlign = "center";
+    if (this.fresh) this.warm();
 
     // The room, lit from the line. It breathes with the beat and leans into the combo's colour.
-    g.globalCompositeOperation = "copy";
-    g.drawImage(this.back, 0, 0, w, h);
-    g.globalCompositeOperation = "lighter";
     this.mix += (this.tier - this.mix) * Math.min(1, dt * 5);
     const beat = this.beatAt(t);
     const lower = Math.floor(this.mix);
     const part = this.mix - lower;
-    const power = (0.5 + 0.12 * lower + (this.calm ? 0 : 0.22 * beat)) * (1 - this.dim);
-    this.stamp(this.wash[lower], 0, 0, w, h, power * (1 - part));
-    if (part > 0.01) this.stamp(this.wash[Math.min(3, lower + 1)], 0, 0, w, h, power * part);
+    const power = (0.5 + 0.12 * this.mix + (this.calm ? 0 : 0.22 * beat)) * (1 - this.dim);
+    const r = this.roomInk;
+    r.globalCompositeOperation = "copy";
+    r.globalAlpha = 1;
+    r.drawImage(this.back, 0, 0);
+    r.globalCompositeOperation = "lighter";
+    r.globalAlpha = Math.min(1, power * (1 - part));
+    r.drawImage(this.wash[lower], 0, 0);
+    if (part > 0.01) {
+      r.globalAlpha = Math.min(1, power * part);
+      r.drawImage(this.wash[Math.min(3, lower + 1)], 0, 0);
+    }
+    g.drawImage(this.room, 0, 0, w, h);
     const light = Math.round(this.mix);
 
     if (!this.calm) {
+      g.globalCompositeOperation = "lighter";
       for (const d of this.dust) {
         d.y -= dt * (0.012 + 0.03 * this.mix) * d.z;
-        if (d.y < 0) [d.x, d.y] = [Math.random(), 1];
+        if (d.y < 0) {
+          d.x = Math.random();
+          d.y = 1;
+        }
         const s = 5 + 9 * d.z;
         this.stamp(this.glow[light], d.x * w, d.y * h, s, s, 0.22 * d.z);
       }
@@ -283,14 +323,14 @@ export class Stage {
     }
     g.globalAlpha = 1;
 
-    this.drawStrings(dt, now, chart.lanes);
+    this.drawStrings(dt, chart.lanes);
 
     // Light up the lane that was struck.
     g.globalCompositeOperation = "lighter";
     for (let l = 0; l < chart.lanes; l++) {
       const held = judge.holding[l];
       if (held) this.lit[l] = Math.max(this.lit[l], 0.75);
-      if (this.lit[l] > 0.01) this.stamp(this.beam[light], x0 + l * lane, 0, lane, hitY, this.lit[l] * 0.8);
+      if (this.lit[l] > 0.01) this.stamp(this.beam[light], x0 + l * lane, hitY * 0.4, lane, hitY * 0.6, this.lit[l] * 0.8);
       if (!held) this.lit[l] *= Math.exp(-dt * 7);
       this.shake[l] = Math.max(0, this.shake[l] - dt * 4);
     }
@@ -298,7 +338,7 @@ export class Stage {
 
     this.drawTiles(t, dt, light, now);
     this.drawLine(light, beat);
-    this.drawKeys(light);
+    this.drawKeys(dt, light);
     this.drawHits(dt, light);
     this.drawSparks(dt);
     this.drawSweep(dt, light);
@@ -331,22 +371,17 @@ export class Stage {
     return from === undefined ? 0 : Math.exp(-(t - from) * 5);
   }
 
-  /** The lanes are strung like a piano. Playing one sets its strings moving. */
-  private drawStrings(dt: number, now: number, lanes: number) {
+  /** The lanes are strung like a piano. A struck string blurs into the shape it swings through. */
+  private drawStrings(dt: number, lanes: number) {
     const { g, hitY, lane, x0 } = this;
-    g.lineWidth = 1.25;
+    g.fillStyle = "#fff";
     for (let i = 0; i <= lanes; i++) {
       const a = this.pluck[i];
       const x = x0 + i * lane;
-      const sway = this.calm ? 0 : a * 9 * Math.sin(now * 0.085 + i);
-      g.strokeStyle = "#fff";
-      g.globalAlpha = 0.11 + 0.5 * a;
-      g.beginPath();
-      g.moveTo(x, 0);
-      if (a > 0.02) g.quadraticCurveTo(x + sway * 2, hitY / 2, x, hitY);
-      else g.lineTo(x, hitY);
-      g.stroke();
-      this.pluck[i] = a * Math.exp(-dt * 6);
+      g.globalAlpha = 0.11 + 0.3 * a;
+      g.fillRect(x - 0.6, 0, 1.2, hitY);
+      if (a > 0.02 && !this.calm) this.stamp(this.hum, x - 13 * a, 0, 26 * a, hitY, 0.75 * a);
+      this.pluck[i] = a * Math.exp(-dt * 5);
     }
     g.globalAlpha = 1;
   }
@@ -356,6 +391,7 @@ export class Stage {
     const { tiles } = chart!;
     const { fate } = judge!;
     const inset = lane > 70 ? 4 : 2.5;
+    let glows = 0; // drawn together at the end: switching how light is mixed is slow
     while (this.first < tiles.length && tiles[this.first].at + tiles[this.first].hold < t - 1.2) this.first++;
     for (let i = this.first; i < tiles.length; i++) {
       const tile = tiles[i];
@@ -381,38 +417,33 @@ export class Stage {
       if (tile.hold) {
         // A solid front to strike, and a slim tail to stay on until it runs out.
         const front = Math.min(tall, this.head);
-        const slim = wide * 0.52;
+        const slim = Math.round(wide * 0.52);
         const solid = g.globalAlpha;
+        const top = bottom - tall;
+        const join = Math.round((top + slim / 2) * this.dpr) / this.dpr;
+        const tx = x + (wide - slim) / 2;
         g.globalAlpha = solid * (held ? 0.95 : 0.6);
-        g.fillStyle = held ? this.lights[light] : "#d9cfbf";
-        g.beginPath();
-        g.roundRect(x + (wide - slim) / 2, bottom - tall, slim, Math.max(4, tall - front + 10), [slim / 2, slim / 2, 0, 0]);
-        g.fill();
+        if (bottom - front > top) {
+          g.drawImage(this.tails[held ? light : 4], tx, join - slim / 2, slim, slim / 2);
+          g.fillStyle = held ? this.lights[light] : "#d9cfbf";
+          if (bottom - front + 8 > join) g.fillRect(tx, join, slim, bottom - front + 8 - join);
+        }
         g.globalAlpha = solid;
         this.slab(held ? this.tileFlash : this.tileArt, x, bottom - front, wide, front);
-        g.fillStyle = "#1d2430";
-        g.beginPath();
-        g.roundRect(x + wide / 2 - 11, bottom - front / 2 - 5, 22, 5, 2.5);
-        g.fill();
+        if (front > 20) g.drawImage(this.dash, x + wide / 2 - 11, bottom - front / 2 - 5, 22, 5);
       } else {
-        this.slab(this.tileArt, x, bottom - tall, wide, tall);
-        if (tile.double) {
-          g.fillStyle = "#1d2430";
-          for (const dx of [-7, 7]) {
-            g.beginPath();
-            g.arc(x + wide / 2 + dx, bottom - 27, 4, 0, 7);
-            g.fill();
-          }
-        }
+        if (tall === this.base) g.drawImage(this.wholeTile, x, bottom - tall, wide, tall);
+        else this.slab(this.tileArt, x, bottom - tall, wide, tall);
+        if (tile.double) g.drawImage(this.dots, x + wide / 2 - 11, bottom - 31, 22, 8);
       }
       if (!what || held) {
         // The lip catches the light as it nears the line.
         const near = Math.max(0, 1 - Math.abs(tile.at - t) / 0.45);
         this.stamp(this.lips[light], x, bottom - 9, wide, 9, 0.55 + 0.45 * near);
-        if (near > 0.05 && !what) {
-          g.globalCompositeOperation = "lighter";
-          this.stamp(this.glow[light], x - 14, bottom - 34, wide + 28, 62, near * near * 0.6);
-          g.globalCompositeOperation = "source-over";
+        if (near > 0.05 && !what && glows < 48) {
+          this.near[glows++] = x;
+          this.near[glows++] = bottom;
+          this.near[glows++] = near * near * 0.6;
         }
       }
       if (tile.double && tiles[i + 1]?.at === tile.at && !what && !fate[i + 1]) {
@@ -423,6 +454,9 @@ export class Stage {
         g.fillRect(a, bottom - 7, Math.max(x, other) - a, 4);
       }
     }
+    g.globalCompositeOperation = "lighter";
+    for (let i = 0; i < glows; i += 3) this.stamp(this.glow[light], this.near[i] - 14, this.near[i + 1] - 34, lane - inset * 2 + 28, 62, this.near[i + 2]);
+    g.globalCompositeOperation = "source-over";
     g.globalAlpha = 1;
   }
 
@@ -447,18 +481,19 @@ export class Stage {
   }
 
   /** The keys the tiles land on. They go down under the finger. */
-  private drawKeys(light: number) {
+  private drawKeys(dt: number, light: number) {
     const { g, hitY, lane, x0, floor } = this;
+    g.fillStyle = "#06080d";
+    g.fillRect(x0, hitY + 4, lane * this.chart!.lanes, floor);
     for (let l = 0; l < this.chart!.lanes; l++) {
       const x = x0 + l * lane + 1.5;
-      const dip = this.down[l] ? 5 : 0;
+      // Down at once, up a little slower, like a real key.
+      this.dip[l] += (this.down[l] * 6 - this.dip[l]) * Math.min(1, dt * (this.down[l] ? 55 : 20));
+      const dip = Math.round(this.dip[l] * this.dpr) / this.dpr; // whole pixels stay crisp and copy quickest
       this.stamp(this.keyArt, x, hitY + 5 + dip, lane - 3, floor + 8, 1);
       if (this.lit[l] > 0.02 || this.down[l]) this.stamp(this.keyLight[light], x, hitY + 5 + dip, lane - 3, floor + 8, Math.max(this.lit[l], this.down[l] * 0.45));
       if (this.letters) {
-        g.fillStyle = "#4c4740";
-        g.font = `650 17px ${FONT}`;
-        g.textAlign = "center";
-        g.fillText(keyName(LANE_KEYS[this.chart!.lanes as 4 | 8][l]), x + lane / 2 - 1.5, hitY + floor * 0.62 + dip);
+        this.write(keyName(LANE_KEYS[this.chart!.lanes as 4 | 8][l]), x + lane / 2 - 1.5, hitY + floor * 0.62 + dip, 17, "#4c4740", 1);
       }
     }
   }
@@ -476,7 +511,7 @@ export class Stage {
         const wide = (lane - 8) * (1 + 0.08 * k);
         const tall = hit.h * (1 - 0.35 * k);
         g.globalAlpha = 1 - k * k;
-        this.slab(this.tileFlash, cx - wide / 2, hit.y - tall, wide, tall);
+        g.drawImage(this.tileFlash, cx - wide / 2, hit.y - tall, wide, tall); // in one piece, so no joins show as it fades
         g.globalCompositeOperation = "lighter";
         this.stamp(this.lips[light], cx - wide / 2, hit.y - tall, wide, tall, (1 - k) * 0.7);
         g.globalCompositeOperation = "source-over";
@@ -487,12 +522,7 @@ export class Stage {
         const r = lane * (0.25 + 0.75 * ease);
         g.globalCompositeOperation = "lighter";
         this.stamp(this.glow[light], cx - r * 1.5, hitY - r * 0.75, r * 3, r * 1.5, (1 - k) * 0.9);
-        g.globalAlpha = (1 - k) * 0.8;
-        g.strokeStyle = this.lights[light];
-        g.lineWidth = 3.5 * (1 - k) + 0.5;
-        g.beginPath();
-        g.ellipse(cx, hitY, r, r * 0.34, 0, 0, 7);
-        g.stroke();
+        this.stamp(this.rings[light], cx - r * 1.04, hitY - r * 0.38, r * 2.08, r * 0.76, (1 - k) * 0.9);
         g.globalCompositeOperation = "source-over";
       }
     }
@@ -537,13 +567,12 @@ export class Stage {
     const x = this.beside ? right + Math.min(150, (w - right) / 2) : w / 2;
     const y = this.beside ? this.h * 0.44 : this.top + 100;
     const size = this.beside ? 72 : 46;
-    g.textAlign = "center";
     const kick = (age: number, by: number) => (this.calm ? 1 : 1 + by * Math.exp(-age * 16));
-    if (combo >= 3) this.write(String(combo), x, y, size * kick(this.pop, 0.3), 750, "#fff", 1);
+    if (combo >= 3) this.number(combo, x, y, size * kick(this.pop, 0.3), false);
     if (this.word.age < 0.6) {
       const { text, age } = this.word;
       const colour = text === "Miss" ? "#ff9c94" : text === "Perfect" ? this.lights[this.tier] : "#e9e4da";
-      this.write(text, x, y + (this.beside ? 36 : 25), (this.beside ? 24 : 19) * kick(age, 0.22), 700, colour, Math.min(1, (0.6 - age) * 5));
+      this.write(text, x, y + (this.beside ? 36 : 25), (this.beside ? 24 : 19) * kick(age, 0.22), colour, Math.min(1, (0.6 - age) * 5));
     }
     // The multiplier arrives large, in the middle, and is gone in under a second.
     const { text, age } = this.banner;
@@ -554,22 +583,54 @@ export class Stage {
       const by = this.h * (this.beside ? 0.27 : 0.4);
       this.stamp(this.glow[this.tier], bx - big * 1.4, by - big * 1.15, big * 2.8, big * 1.7, (0.9 - age) * 0.7);
       g.globalCompositeOperation = "source-over";
-      this.write(text, bx, by, text.length > 3 ? big * 0.45 : big, 800, "#fff", Math.min(1, (0.9 - age) * 3));
+      this.write(text, bx, by, text.length > 3 ? big * 0.45 : big, "#fff", Math.min(1, (0.9 - age) * 3));
     }
   }
-  private write(text: string, x: number, y: number, size: number, weight: number, colour: string, alpha: number) {
-    const { g } = this;
+  /** Words are painted once each and then only enlarged and faded. */
+  private write(text: string, x: number, y: number, size: number, colour: string, alpha: number) {
     if (alpha <= 0) return;
-    g.globalAlpha = alpha;
-    g.fillStyle = colour;
-    // One font size, scaled by the canvas: changing the font each frame is slow.
-    g.font = `${weight} 60px ${FONT}`;
-    g.save();
-    g.translate(x, y);
-    g.scale(size / 60, size / 60);
-    g.fillText(text, 0, 0);
-    g.restore();
-    g.globalAlpha = 1;
+    const art = this.sprite(text, colour);
+    const k = size / 60;
+    const wide = (art.width / this.type) * k;
+    this.stamp(art, x - wide / 2, y - 60 * k, wide, 80 * k, alpha);
+  }
+  private sprite(text: string, colour: string) {
+    const key = text + colour;
+    let art = this.words.get(key);
+    if (!art) this.words.set(key, (art = this.letterpress(text, colour)));
+    return art;
+  }
+  private letterpress(text: string, colour: string, scale = this.type) {
+    const { g } = this;
+    g.font = `750 60px ${FONT}`;
+    const wide = g.measureText(text).width;
+    return this.make(wide + 8, 80, scale, (c) => {
+      c.font = g.font;
+      c.fillStyle = colour;
+      c.fillText(text, 4, 60);
+    });
+  }
+  /** `level` gives every digit the same width, so a rolling score doesn't wobble. */
+  private number(value: number, x: number, y: number, size: number, level: boolean) {
+    const { g, digitWide } = this;
+    const digits = level ? this.points : this.digits;
+    const k = size / 60;
+    let wide = 0;
+    let rest = value;
+    do {
+      wide += level ? digitWide[0] : digitWide[rest % 10];
+      rest = Math.floor(rest / 10);
+    } while (rest);
+    let at = x + (wide * k) / 2;
+    rest = value;
+    do {
+      const d = rest % 10;
+      const step = (level ? digitWide[0] : digitWide[d]) * k;
+      at -= step;
+      const own = (digitWide[d] + 8) * k;
+      g.drawImage(digits[d], at + (step - own) / 2, y - 60 * k, own, 80 * k);
+      rest = Math.floor(rest / 10);
+    } while (rest);
   }
 
   private drawTop(dt: number, judge: Judge, light: number) {
@@ -578,86 +639,101 @@ export class Stage {
     const wide = Math.min(this.lane * this.chart!.lanes, w) - 32;
     const x = (w - wide) / 2;
     const y = this.top + 8;
-    if (!this.beside) this.stamp(this.veil, 0, 0, w, this.top + 172, 1);
+    if (!this.beside) {
+      // Solid behind the score, then a short fade: solid paint costs far less than see-through.
+      const solid = this.top + 112;
+      g.fillStyle = "#070a12";
+      g.fillRect(0, 0, w, solid);
+      g.drawImage(this.veil, 0, solid, w, 60);
+    }
     // How much of the song's points are in hand, with the three stars along the way.
     this.shown += (earned - this.shown) * Math.min(1, dt * 9);
     g.fillStyle = "#fff";
     g.globalAlpha = 0.16;
-    g.beginPath();
-    g.roundRect(x, y, wide, 5, 2.5);
-    g.fill();
+    g.fillRect(x, y, wide, 5);
     g.globalAlpha = 1;
     if (this.shown > 0.004) {
       g.fillStyle = this.lights[light];
-      g.beginPath();
-      g.roundRect(x, y, wide * this.shown, 5, 2.5);
-      g.fill();
+      g.fillRect(x, y, wide * this.shown, 5);
     }
-    const reached = STARS.filter((s) => earned >= s - 1e-9).length;
+    let reached = 0;
+    while (reached < STARS.length && earned >= STARS[reached] - 1e-9) reached++;
     if (reached > this.stars) {
       this.starAge[reached - 1] = 0;
       this.sweep = 0;
     }
     this.stars = reached;
-    STARS.forEach((s, i) => {
+    for (let i = 0; i < STARS.length; i++) {
       this.starAge[i] += dt;
+      const age = this.starAge[i];
       const got = i < reached;
-      const size = 9 * (got && !this.calm ? 1 + 1.1 * Math.exp(-this.starAge[i] * 6) : 1);
-      if (got && this.starAge[i] < 0.8) {
+      const cx = x + wide * STARS[i];
+      const size = 10 * (got && !this.calm ? 1 + 1.1 * Math.exp(-age * 6) : 1);
+      if (got && age < 0.8) {
         g.globalCompositeOperation = "lighter";
-        this.stamp(this.glow[light], x + wide * s - 45, y - 42, 90, 90, 0.8 - this.starAge[i]);
+        this.stamp(this.glow[light], cx - 45, y - 42, 90, 90, 0.8 - age);
         g.globalCompositeOperation = "source-over";
       }
-      star(g, x + wide * s, y + 2.5, size);
-      g.fillStyle = got ? "#fff" : "#4a505c";
-      g.fill();
-    });
-    g.textAlign = "center";
-    if (this.beside) this.write(String(score), this.x0 - Math.min(150, this.x0 / 2), this.h * 0.44, Math.min(44, this.x0 * 0.24), 750, "#fff", 1);
-    else this.write(String(score), w / 2, y + 42, 27, 700, "#fff", 1);
+      g.drawImage(this.starArt[got ? 1 : 0], cx - size, y + 2.5 - size, size * 2, size * 2);
+    }
+    this.rolled = score - this.rolled < 1 ? score : this.rolled + (score - this.rolled) * Math.min(1, dt * 14);
+    const points = Math.round(this.rolled);
+    if (this.beside) this.number(points, this.x0 - Math.min(150, this.x0 / 2), this.h * 0.44, Math.min(44, this.x0 * 0.24), true);
+    else this.number(points, w / 2, y + 42, 27, true);
     if (Number.isFinite(lives)) {
       this.lifeAge += dt;
       const total = this.lives + (this.lifeAge < 0.5 ? 1 : 0);
       for (let i = 0; i < total; i++) {
         const gone = i >= this.lives;
         const lx = x + wide - 9 - i * 21;
-        heart(g, lx, y + 36, gone ? 8 + this.lifeAge * 26 : 8);
-        g.globalAlpha = gone ? Math.max(0, 1 - this.lifeAge * 2) : 1;
-        g.fillStyle = this.lives === 1 || gone ? "#ff7d74" : "#f3ede2";
-        g.fill();
-        g.globalAlpha = 1;
+        const r = (gone ? 8 + this.lifeAge * 26 : 8) * 1.5;
+        this.stamp(this.heartArt[this.lives === 1 || gone ? 1 : 0], lx - r, y + 36 - r, r * 2, r * 2, gone ? Math.max(0, 1 - this.lifeAge * 2) : 1);
       }
     }
   }
 
   // ---- painted once per size ----
 
+  private get fine() {
+    return Math.min(2, devicePixelRatio || 1);
+  }
+  private make(cw: number, ch: number, scale: number, paint: (g: CanvasRenderingContext2D) => void) {
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(cw * scale));
+    c.height = Math.max(1, Math.round(ch * scale));
+    const g = c.getContext("2d")!;
+    g.scale(scale, scale);
+    paint(g);
+    return c;
+  }
+  /** Show every piece to the graphics chip once, under the first picture, so none arrives late in the song. */
+  private warm() {
+    this.fresh = false;
+    let i = 0;
+    for (const s of [this.wholeTile, this.tileArt, this.tileFlash, this.keyArt, this.veil, this.hum, this.dash, this.dots, ...this.glow, ...this.beam, ...this.lips, ...this.keyLight, ...this.tails, ...this.rings, ...this.starArt, ...this.heartArt, ...this.digits, ...this.points, ...this.words.values()]) this.g.drawImage(s, (i++ % 30) * 8, 0, 8, 8);
+  }
+
   private paint() {
-    const { dpr, w, h, lane, x0, hitY } = this;
+    const { w, h, lane, x0, hitY } = this;
+    const dpr = this.fine;
     const lanes = this.chart!.lanes;
-    const make = (cw: number, ch: number, scale: number, paint: (g: CanvasRenderingContext2D) => void) => {
-      const c = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(cw * scale));
-      c.height = Math.max(1, Math.round(ch * scale));
-      const g = c.getContext("2d")!;
-      g.scale(scale, scale);
-      paint(g);
-      return c;
-    };
-    this.back = make(w, h, dpr, (g) => {
+    const make = this.make;
+    const small = (paint: (g: CanvasRenderingContext2D) => void) => make(w / ROOM, h / ROOM, 1, (g) => (g.scale(1 / ROOM, 1 / ROOM), paint(g)));
+    this.room = small(() => {});
+    this.roomInk = this.room.getContext("2d")!;
+    this.roomInk.setTransform(1, 0, 0, 1, 0, 0);
+    this.back = small((g) => {
       const sky = g.createLinearGradient(0, 0, 0, h);
       sky.addColorStop(0, "#070a12");
       sky.addColorStop(0.7, "#101522");
       sky.addColorStop(1, "#0a0c13");
       g.fillStyle = sky;
-      g.fillRect(0, 0, w, h);
+      g.fillRect(-9, -9, w + 18, h + 18);
       const field = g.createLinearGradient(0, 0, 0, hitY);
       field.addColorStop(0, "rgb(255 255 255 / 0)");
       field.addColorStop(1, "rgb(255 255 255 / 0.05)");
       g.fillStyle = field;
       g.fillRect(x0, 0, lane * lanes, hitY);
-      g.fillStyle = "#06080d";
-      g.fillRect(x0, hitY, lane * lanes, h - hitY);
     });
     const tile = (from: string, to: string, edge: string) =>
       make(lane - 8, 96, dpr, (g) => {
@@ -675,6 +751,65 @@ export class Stage {
       });
     this.tileArt = tile("#fffdf8", "#ebe2d2", "#ffffff");
     this.tileFlash = tile("#ffffff", "#ffffff", "#ffffff");
+    this.wholeTile = make(lane - 8, this.base, dpr, (g) => {
+      const { height, width } = this.tileArt;
+      const cap = 16 * dpr;
+      g.drawImage(this.tileArt, 0, 0, width, cap, 0, 0, lane - 8, 16);
+      g.drawImage(this.tileArt, 0, cap, width, height - cap * 2, 0, 16, lane - 8, this.base - 32);
+      g.drawImage(this.tileArt, 0, height - cap, width, cap, 0, this.base - 16, lane - 8, 16);
+    });
+    const slim = Math.round((lane - 8) * 0.52);
+    this.tails = [...this.lights, "#d9cfbf"].map((c) =>
+      make(slim, slim / 2, dpr, (g) => {
+        g.fillStyle = c;
+        g.arc(slim / 2, slim / 2, slim / 2, 0, 7);
+        g.fill();
+      }),
+    );
+    this.rings = this.lights.map((c) =>
+      make(208, 76, dpr, (g) => {
+        g.strokeStyle = c;
+        g.lineWidth = 3.5;
+        g.ellipse(104, 38, 100, 34, 0, 0, 7);
+        g.stroke();
+      }),
+    );
+    this.hum = make(26, 300, 1, (g) => {
+      const across = g.createLinearGradient(0, 0, 26, 0);
+      for (const [at, a] of [[0, 0.75], [0.12, 0.5], [0.5, 0.12], [0.88, 0.5], [1, 0.75]]) across.addColorStop(at, `rgb(255 255 255 / ${a})`);
+      g.fillStyle = across;
+      g.moveTo(13, 0);
+      g.quadraticCurveTo(39, 150, 13, 300);
+      g.quadraticCurveTo(-13, 150, 13, 0);
+      g.fill();
+    });
+    this.dash = make(22, 5, dpr, (g) => {
+      g.fillStyle = "#1d2430";
+      g.roundRect(0, 0, 22, 5, 2.5);
+      g.fill();
+    });
+    this.dots = make(22, 8, dpr, (g) => {
+      g.fillStyle = "#1d2430";
+      g.arc(4, 4, 4, 0, 7);
+      g.arc(18, 4, 4, 0, 7);
+      g.fill();
+    });
+    this.starArt = ["#4a505c", "#ffffff"].map((c) => make(40, 40, dpr, (g) => (star(g, 20, 20, 18), (g.fillStyle = c), g.fill())));
+    this.heartArt = ["#f3ede2", "#ff7d74"].map((c) => make(36, 36, dpr, (g) => (heart(g, 18, 18, 12), (g.fillStyle = c), g.fill())));
+    this.words.clear();
+    this.g.font = `750 60px ${FONT}`;
+    this.digitWide = [];
+    this.type = (dpr * (this.beside ? 80 : 56)) / 60;
+    this.points = [..."0123456789"].map((d) => this.letterpress(d, "#fff", (dpr * (this.beside ? 44 : 27)) / 60));
+    this.digits = [..."0123456789"].map((d) => {
+      this.digitWide.push(this.g.measureText(d).width);
+      return this.letterpress(d, "#fff");
+    });
+    for (const c of this.lights) this.sprite("Perfect", c);
+    for (const word of ["Great", "Good"]) this.sprite(word, "#e9e4da");
+    this.sprite("Miss", "#ff9c94");
+    if (this.letters) for (const k of LANE_KEYS[lanes as 4 | 8]) this.sprite(keyName(k), "#4c4740");
+    for (const word of ["×2", "×3", "×4", "Faster"]) this.sprite(word, "#fff");
     this.keyArt = make(lane - 3, this.floor + 8, dpr, (g) => {
       const body = g.createLinearGradient(0, 0, 0, this.floor);
       body.addColorStop(0, "#a8a193");
@@ -701,14 +836,15 @@ export class Stage {
       make(16, 256, 1, (g) => {
         const r = g.createLinearGradient(0, 0, 0, 256);
         r.addColorStop(0, tint(c, 0));
-        r.addColorStop(0.55, tint(c, 0.12));
+        r.addColorStop(0.3, tint(c, 0.12));
         r.addColorStop(1, tint(c, 0.62));
         g.fillStyle = r;
         g.fillRect(0, 0, 16, 256);
       }),
     );
     this.wash = this.lights.map((c) =>
-      make(160, 240, 1, (g) => {
+      make(w / ROOM, h / ROOM, 1, (g) => {
+        g.scale(w / ROOM / 160, h / ROOM / 240);
         const r = g.createRadialGradient(80, 194, 0, 80, 194, 170);
         r.addColorStop(0, tint(c, 0.5));
         r.addColorStop(0.4, tint(c, 0.17));
@@ -731,13 +867,13 @@ export class Stage {
         g.fillRect(0, 0, 16, 128);
       }),
     );
-    this.veil = make(16, 128, 1, (g) => {
-      const r = g.createLinearGradient(0, 0, 0, 128);
+    this.veil = make(16, 60, 1, (g) => {
+      const r = g.createLinearGradient(0, 0, 0, 60);
       r.addColorStop(0, "#070a12");
-      r.addColorStop(0.68, "#070a12f0");
+      r.addColorStop(0.4, "#070a12b8");
       r.addColorStop(1, "#070a1200");
       g.fillStyle = r;
-      g.fillRect(0, 0, 16, 128);
+      g.fillRect(0, 0, 16, 60);
     });
     this.lips = this.lights.map((c) =>
       make(lane - 8, 40, dpr, (g) => {
@@ -747,6 +883,7 @@ export class Stage {
         g.fill();
       }),
     );
+    this.fresh = true;
   }
 }
 
