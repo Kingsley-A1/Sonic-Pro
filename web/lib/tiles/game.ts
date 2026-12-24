@@ -2,7 +2,7 @@
 import type { PianoEngine } from "../engine.ts";
 import type { Chart, Sound } from "./chart.ts";
 import { Clock, Pacer } from "./clock.ts";
-import { AHEAD, ENDLESS_STEP, LEVELS, LEAD_IN, PUMP_MS, RESUME, type Level } from "./config.ts";
+import { AHEAD, ENDLESS_STEP, LEAD_IN, PUMP_MS, RESUME, type Level } from "./config.ts";
 import { Judge, type Outcome, type Tally } from "./judge.ts";
 import type { Stage } from "./stage.ts";
 
@@ -49,6 +49,7 @@ export class Game {
   private pacer = new Pacer();
   /** The device's own sound delay, smoothed: phones report it with a wobble the tiles would otherwise copy. */
   private delay = 0;
+  private average = 0;
   /** After a pause the picture winds back to where the music resumes, rather than jumping. */
   private glide = 0;
   private glided = 1;
@@ -67,7 +68,7 @@ export class Game {
     this.onPhase = onPhase;
     this.clock = new Clock({ audio: () => this.ctx.currentTime, page: () => performance.now() });
     this.judge = new Judge(chart, options.noFail || options.mode === "practice" ? Infinity : undefined);
-    this.travel = LEVELS[chart.level].travel / options.speed;
+    this.travel = chart.travel / options.speed;
     this.start = Math.min(chart.start, chart.tiles[0].at - this.travel - LEAD_IN);
     const soft = (at: number) => (at > chart.fade ? 1 - (at - chart.fade) / (chart.end - chart.fade) : 1);
     this.cues = [
@@ -90,7 +91,7 @@ export class Game {
     const from = this.phase === "paused" ? Math.max(this.start, this.pausedAt - RESUME * this.clock.rate) : this.start;
     this.clock.start(from, this.phase === "paused" ? this.clock.rate : this.options.rate, 0.05);
     if (this.phase === "paused") [this.glide, this.glided] = [this.pausedAt - from, 0];
-    this.delay = this.reported;
+    if (this.phase === "ready" || Math.abs(this.reported - this.delay) > 0.1) this.delay = this.average = this.reported;
     this.set("playing");
     this.pump = setInterval(this.feed, PUMP_MS);
     this.feed();
@@ -147,13 +148,13 @@ export class Game {
 
   // ---- the player ----
 
-  /** `stamp` is when the finger landed, which may be earlier than now. */
-  press(lane: number, stamp: number) {
+  /** `stamp` is when the finger landed, which may be earlier than now, and `y` how far down the screen. */
+  press(lane: number, stamp: number, y?: number) {
     if (this.phase !== "playing") return;
     const at = this.clock.songAt(stamp) - this.lag;
     this.settle(this.judge.tick(at));
     if (this.phase !== "playing") return;
-    const r = this.judge.press(lane, at);
+    const r = this.judge.press(lane, at, y === undefined ? -1 : this.stage.tileAt(lane, y));
     if (r.kind === "hit") {
       const { sound, tail, weight, hold } = r.tile;
       const now = this.ctx.currentTime;
@@ -162,8 +163,8 @@ export class Game {
       sound.pitches.forEach((p, i) => this.engine.noteOn(p, i ? v * 0.8 : v, now, until));
       if (tail.length) this.tails.push(...tail.map((t) => ({ ...t, velocity: v * 0.85 })));
     } else if (r.kind === "wrong") this.thud();
-    this.stage.show(r, lane);
-    if (r.kind === "along") this.settle(this.judge.tick(at));
+    this.stage.show(r, lane, y);
+    this.settle(this.judge.tick(at));
   }
   /** A finger that is already down has crossed into another lane. */
   move(from: number, to: number, stamp: number) {
@@ -263,7 +264,9 @@ export class Game {
     this.frame = this.phase === "playing" || stamp < this.awake ? requestAnimationFrame(this.draw) : 0;
     if (this.phase === "playing") {
       this.clock.sync();
-      this.delay += (this.reported - this.delay) * 0.02;
+      // Phones report their sound delay with a wobble. Follow its average, and never faster than an eye could miss.
+      this.average += (this.reported - this.average) * 0.02;
+      this.delay += Math.max(-0.0002, Math.min(0.0002, this.average - this.delay));
       const heard = this.clock.now() - this.lag;
       this.settle(this.judge.tick(heard));
       if (heard >= this.chart.end) this.lap();

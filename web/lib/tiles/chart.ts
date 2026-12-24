@@ -34,6 +34,8 @@ export type Chart = {
   backing: Sound[];
   /** Beat times, for things that pulse with the music. */
   beats: number[];
+  /** Seconds a tile is in view before its moment. Livelier music falls faster, so tiles are always a good size. */
+  travel: number;
   start: number; // may be negative: the first tile needs room to fall
   end: number;
   /** When a long ending starts to die away; Infinity for songs that simply end. */
@@ -129,9 +131,12 @@ export function makeChart(song: Song, level: Level): Chart {
   const beatTimes: number[] = [];
   for (let b = first % 1; at(b) < lastSound; b++) beatTimes.push(at(b));
   const played = backing.filter((n) => heard(n) && n.at < lastSound);
-  const opens = Math.min(tiles[0].at - rules.travel, ...[...intro, ...played].map((n) => n.at));
+  const moments = tiles.flatMap((t) => [t.at, ...t.steps.map((s) => s.at)]);
+  const gaps = moments.slice(1).map((m, i) => m - moments[i]).filter((g) => g > 0.02).sort((a, z) => a - z);
+  const travel = Math.min(rules.travel[1], Math.max(rules.travel[0], (gaps[gaps.length >> 1] ?? 1) * rules.ahead));
+  const opens = Math.min(tiles[0].at - travel, ...[...intro, ...played].map((n) => n.at));
   return {
-    level, lanes: rules.lanes, tiles, intro, backing: played, beats: beatTimes,
+    level, lanes: rules.lanes, tiles, intro, backing: played, beats: beatTimes, travel,
     start: opens - LEAD_IN, end: lastSound + 0.8, fade: long ? lastTile : Infinity,
   };
 }

@@ -5,20 +5,24 @@ export type Grade = "perfect" | "great" | "good";
 export const LEVELS: Record<Level, {
   name: string;
   lanes: 4 | 8;
-  /** How long a tile takes to fall to the line. */
-  travel: number;
+  /** How long a tile takes to fall to the line: at least and at most. In between, the song decides. */
+  travel: [number, number];
+  /** How many tiles are in view when the song is in full flow. */
+  ahead: number;
   lives: number;
   holds: boolean;
   doubles: boolean;
   slides: boolean;
   windows: Record<Grade, number>;
+  /** A finger on the tile itself counts this early, and any press counts this late: the tile is still there to be hit. */
+  reach: number;
   /** Tiles are never closer together than this; quicker notes ride along with the tile before them. */
   gap: number;
 }> = {
-  easy: { name: "Easy", lanes: 4, travel: 2.4, lives: 5, holds: false, doubles: false, slides: false, windows: { perfect: 0.07, great: 0.13, good: 0.2 }, gap: 0.42 },
-  normal: { name: "Normal", lanes: 4, travel: 1.8, lives: 3, holds: true, doubles: false, slides: true, windows: { perfect: 0.05, great: 0.095, good: 0.15 }, gap: 0.27 },
-  hard: { name: "Hard", lanes: 4, travel: 1.3, lives: 3, holds: true, doubles: true, slides: true, windows: { perfect: 0.04, great: 0.075, good: 0.115 }, gap: 0.19 },
-  expert: { name: "Expert", lanes: 8, travel: 1.3, lives: 1, holds: true, doubles: true, slides: true, windows: { perfect: 0.04, great: 0.075, good: 0.115 }, gap: 0.14 },
+  easy: { name: "Easy", lanes: 4, travel: [1.2, 1.9], ahead: 3.1, lives: 5, holds: false, doubles: false, slides: false, windows: { perfect: 0.085, great: 0.15, good: 0.24 }, reach: 0.42, gap: 0.42 },
+  normal: { name: "Normal", lanes: 4, travel: [1.05, 1.75], ahead: 3, lives: 3, holds: true, doubles: false, slides: true, windows: { perfect: 0.06, great: 0.11, good: 0.18 }, reach: 0.34, gap: 0.27 },
+  hard: { name: "Hard", lanes: 4, travel: [0.9, 1.5], ahead: 3, lives: 3, holds: true, doubles: true, slides: true, windows: { perfect: 0.05, great: 0.09, good: 0.14 }, reach: 0.26, gap: 0.19 },
+  expert: { name: "Expert", lanes: 8, travel: [0.9, 1.5], ahead: 3, lives: 1, holds: true, doubles: true, slides: true, windows: { perfect: 0.05, great: 0.09, good: 0.14 }, reach: 0.22, gap: 0.14 },
 };
 export const LEVEL_IDS = Object.keys(LEVELS) as Level[];
 

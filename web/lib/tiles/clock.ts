@@ -1,7 +1,12 @@
 /**
- * Song time. The audio clock is the truth, but it moves in steps, so the
- * page's own smooth clock carries it between them.
+ * Song time. The audio clock is the truth, but on many phones it moves in
+ * steps of up to a tenth of a second. Tiles that followed it would jump, so the
+ * page's own smooth clock carries the song, and is steered towards the audio
+ * clock too gently for an eye to notice.
  */
+const STEER = 0.02; // at most 2% faster or slower while putting itself right
+const LOST = 0.15; // further out than this, the audio really did stop: go straight there
+const WINDOW = 300; // ms
 export type Times = { audio: () => number; page: () => number };
 
 export class Clock {
@@ -10,8 +15,13 @@ export class Clock {
   private anchor = 0; // audio time when the song was at `song`
   private song = 0;
   private stopped: number | null = 0;
-  /** Audio seconds minus page seconds, smoothed. */
+  /** Audio seconds minus page seconds. */
   private lead = 0;
+  /** The highest lead seen in each of the last few windows of time. */
+  private peaks: number[] = [];
+  private since = 0;
+  private last = 0;
+  private settling = 0;
 
   constructor(times: Times) {
     this.times = times;
@@ -20,10 +30,21 @@ export class Clock {
 
   /** Call once a frame. */
   sync() {
-    const seen = this.times.audio() - this.times.page() / 1000;
-    const off = seen - this.lead;
-    // A big jump is real (the audio stopped and started); a small one is the clock's own step.
-    this.lead = Math.abs(off) > 0.08 ? seen : this.lead + off * 0.01;
+    const page = this.times.page();
+    const seen = this.times.audio() - page / 1000;
+    const passed = Math.min(0.1, Math.max(0, (page - this.last) / 1000));
+    this.last = page;
+    // A clock that moves in steps is only right just after each one, so the highest reading is the true one.
+    const { peaks } = this;
+    if (!peaks.length || page - this.since > WINDOW) {
+      this.since = page;
+      peaks.push(seen);
+      if (peaks.length > 4) peaks.shift();
+    } else peaks[peaks.length - 1] = Math.max(peaks[peaks.length - 1], seen);
+    const off = Math.max(...peaks) - this.lead;
+    if (page < this.settling) this.lead += Math.max(0, off); // nothing is on screen yet
+    else if (Math.abs(off) > LOST) this.lead += off;
+    else this.lead += Math.max(-STEER * passed, Math.min(STEER * passed, off));
   }
   /** Audio time at a moment on the page's clock, such as an event's timestamp. */
   audioAt(pageMs: number) {
@@ -40,10 +61,18 @@ export class Clock {
     return this.anchor + (song - this.song) / this.rate;
   }
   start(song: number, rate = this.rate, inSeconds = 0) {
-    this.lead = this.times.audio() - this.times.page() / 1000;
+    const page = this.times.page();
+    const seen = this.times.audio() - page / 1000;
+    // What was learned before a pause still holds, unless the audio was stopped in between.
+    if (!this.peaks.length || Math.abs(seen - this.lead) > LOST) {
+      this.lead = seen;
+      this.settling = page + 500;
+    }
+    this.peaks = [];
+    this.last = page;
     this.rate = rate;
     this.song = song;
-    this.anchor = this.times.audio() + inSeconds;
+    this.anchor = this.audioAt(page) + inSeconds;
     this.stopped = null;
   }
   /** Change place and speed without a gap: `song` becomes the time at exactly the moment `from` was due. */

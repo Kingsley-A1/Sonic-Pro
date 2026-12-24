@@ -47,10 +47,14 @@ export class Judge {
   private base = 0;
   private most: number;
   private windows: Record<Grade, number>;
+  private reach: number;
+  /** Misses found while handling a press, told at the next tick. */
+  private late: Tile[] = [];
 
   constructor(chart: Chart, lives: number = LEVELS[chart.level].lives) {
     this.chart = chart;
     this.windows = LEVELS[chart.level].windows;
+    this.reach = Math.max(LEVELS[chart.level].reach, this.windows.good);
     this.fate = new Array(chart.tiles.length);
     this.holding = new Array(chart.lanes).fill(null);
     this.lanes = Array.from({ length: chart.lanes }, (_, l) => chart.tiles.filter((t) => t.lane === l));
@@ -59,8 +63,8 @@ export class Judge {
     this.tally = { score: 0, combo: 0, best: 0, lives, counts: { perfect: 0, great: 0, good: 0, miss: 0 }, wrong: 0, earned: 0 };
   }
 
-  /** `at` is the moment in the song when the finger landed. */
-  press(lane: number, at: number): Outcome {
+  /** `at` is the moment in the song when the finger landed, and `touched` the tile it landed on, if it did. */
+  press(lane: number, at: number, touched = -1): Outcome {
     // On a keyboard a slide is a roll across the keys: pressing the next one carries it on.
     const s = this.slide;
     if (s) {
@@ -68,14 +72,21 @@ export class Judge {
       const from = to > 1 ? s.tile.steps[to - 2] : s.tile;
       if (to > s.reach && to <= s.tile.steps.length && at >= from.at - this.windows.good) return this.follow(s, lane, to);
     }
-    const tile = this.lanes[lane][this.next[lane]];
+    let tile = this.lanes[lane][this.next[lane]];
+    const after = this.lanes[lane][this.next[lane] + 1];
+    // Two tiles close together: a finger on the second, or nearer to it in time, means the second.
+    if (after && at > tile.at && (touched === after.id || (touched !== tile.id && Math.abs(at - after.at) < at - tile.at))) {
+      this.late.push(tile);
+      this.next[lane]++;
+      tile = after;
+    }
     const off = tile ? at - tile.at : Infinity;
-    if (Math.abs(off) > this.windows.good + 1e-9) {
+    if (off > this.reach + 1e-9 || off < -(tile?.id === touched ? this.reach : this.windows.good) - 1e-9) {
       this.tally.combo = 0;
       this.tally.wrong++;
       return { kind: "wrong", lane };
     }
-    const grade = (["perfect", "great", "good"] as const).find((g) => Math.abs(off) <= this.windows[g] + 1e-9)!;
+    const grade = (["perfect", "great", "good"] as const).find((g) => Math.abs(off) <= this.windows[g] + 1e-9) ?? "good";
     this.next[lane]++;
     this.fate[tile.id] = grade;
     const t = this.tally;
@@ -128,14 +139,17 @@ export class Judge {
     }
     for (let lane = 0; lane < this.lanes.length; lane++) {
       const tiles = this.lanes[lane];
-      for (let t = tiles[this.next[lane]]; t && at - t.at > this.windows.good; t = tiles[this.next[lane]]) {
+      for (let t = tiles[this.next[lane]]; t && at - t.at > this.reach; t = tiles[this.next[lane]]) {
         this.next[lane]++;
-        this.fate[t.id] = "miss";
-        this.tally.counts.miss++;
-        this.tally.combo = 0;
-        this.tally.lives--;
-        note({ kind: "miss", tile: t });
+        this.late.push(t);
       }
+    }
+    for (const t of this.late.splice(0)) {
+      this.fate[t.id] = "miss";
+      this.tally.counts.miss++;
+      this.tally.combo = 0;
+      this.tally.lives--;
+      note({ kind: "miss", tile: t });
     }
     return out;
   }
@@ -143,6 +157,7 @@ export class Judge {
   /** Lay the same tiles out again, keeping score, combo and lives. */
   again() {
     this.slide = null;
+    this.late = [];
     this.whole.clear();
     this.next.fill(0);
     this.fate.fill(undefined);

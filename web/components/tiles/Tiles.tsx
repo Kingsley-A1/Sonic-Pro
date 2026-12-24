@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Room } from "@/lib/rooms";
 import type { Song } from "@/lib/tiles/song";
-import { CATEGORIES, SONGS, by, find, type Entry } from "@/lib/tiles/library";
+import { CATEGORIES, FIRST, SONGS, by, find, type Entry } from "@/lib/tiles/library";
 import type { Mode, Result } from "@/lib/tiles/game";
 import { DeviceStore, FRESH, bestKey, type Progress, type ProgressStore, type Settings } from "@/lib/tiles/store";
 import { Art, Heart, Stars } from "./bits";
@@ -35,7 +35,7 @@ export default function Tiles({ room, laptop }: { room: Room; laptop: boolean })
   const love = (id: string) => save({ loved: progress.loved.includes(id) ? progress.loved.filter((x) => x !== id) : [...progress.loved, id] });
 
   const list = useMemo(() => find(query, category, progress.loved), [query, category, progress.loved]);
-  const hero = SONGS.find((s) => s.id === progress.last) ?? SONGS[0];
+  const hero = SONGS.find((s) => s.id === progress.last) ?? FIRST;
   const starsOf = (id: string) => Math.max(0, ...(["easy", "normal", "hard", "expert"] as const).map((l) => progress.best[bestKey(id, l)]?.stars ?? 0));
 
   const finish = (choice: Choice, r: Result) => {

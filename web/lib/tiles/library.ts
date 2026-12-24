@@ -10,6 +10,8 @@ export type Entry = {
   credit: string; licence: string; licenceUrl: string | null; source: string;
 };
 export const SONGS = catalogue as Entry[];
+/** A lively tune everyone knows makes the best first song. */
+export const FIRST = SONGS.find((s) => s.id === "joyful-joyful-we-adore-thee") ?? SONGS[0];
 export const CATEGORIES = [...new Set(SONGS.map((s) => s.category))];
 
 /** The composer without dates, for lists. */
@@ -41,4 +43,4 @@ export function loadSong(entry: Entry) {
   return p;
 }
 /** The first few songs are kept with the app, so there is always something to play offline. */
-export const keepSome = () => Promise.allSettled(SONGS.slice(0, 3).map(loadSong));
+export const keepSome = () => Promise.allSettled([FIRST, ...SONGS.slice(0, 2)].map(loadSong));

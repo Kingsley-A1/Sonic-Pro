@@ -46,7 +46,7 @@ test("every song makes fair tiles at every level, and perfect play scores 100%",
     for (const level of LEVEL_IDS) {
       const c = makeChart(s, level);
       assert.equal(checkChart(c), null, `${s.id} ${level}`);
-      assert.ok(c.tiles[0].at - c.start >= LEVELS[level].travel, `${s.id} ${level}: first tile has no room to fall`);
+      assert.ok(c.tiles[0].at - c.start >= c.travel, `${s.id} ${level}: first tile has no room to fall`);
       const j = play(c);
       assert.equal(j.accuracy.toFixed(9), "1.000000000", `${s.id} ${level}`);
       assert.equal(j.stars, 3);
@@ -83,8 +83,14 @@ test("timing windows hold at their edges", () => {
       assert.equal(at(side * windows.perfect), "perfect");
       assert.equal(at(side * (windows.perfect + 0.001)), "great");
       assert.equal(at(side * (windows.great + 0.001)), "good");
-      assert.equal(at(side * (windows.good + 0.001)), "wrong");
     }
+    // Too early is wrong, unless the finger is on the tile itself. Late still counts while the tile is there.
+    const { reach } = LEVELS[level];
+    assert.equal(at(-windows.good - 0.001), "wrong");
+    assert.equal(at(windows.good + 0.001), "good");
+    assert.equal(at(reach + 0.001), "wrong");
+    const touch = (off: number) => new Judge(c).press(c.tiles[0].lane, c.tiles[0].at + off, 0).kind;
+    assert.deepEqual([touch(-reach), touch(-reach - 0.001)], ["hit", "wrong"]);
   }
 });
 
@@ -108,8 +114,26 @@ test("a missed tile costs a life and the combo; a wrong tap costs only the combo
   assert.equal(j.tally.combo, 1);
   assert.equal(j.press((c.tiles[0].lane + 2) % 4, c.tiles[0].at + 0.01).kind, "wrong");
   assert.deepEqual([j.tally.combo, j.tally.lives], [0, 3]);
-  j.tick(c.tiles[1].at + 0.2);
+  j.tick(c.tiles[1].at + LEVELS.normal.reach - 0.001);
+  assert.equal(j.tally.counts.miss, 0);
+  j.tick(c.tiles[1].at + LEVELS.normal.reach + 0.001);
   assert.deepEqual([j.tally.combo, j.tally.lives, j.tally.counts.miss], [0, 2, 1]);
+});
+
+test("with two tiles close together in a lane, the press goes to the one the player means", () => {
+  const c = songs.map((s) => makeChart(s, "normal")).find((x) => x.tiles.some((t, i) => x.tiles[i + 1]?.lane === t.lane && x.tiles[i + 1].at - t.at < 0.34 && !t.hold && !t.steps.length && !x.tiles[i + 1].steps.length))!;
+  const i = c.tiles.findIndex((t, k) => c.tiles[k + 1]?.lane === t.lane && c.tiles[k + 1].at - t.at < 0.34 && !t.hold && !t.steps.length && !c.tiles[k + 1].steps.length);
+  const [a, b] = [c.tiles[i], c.tiles[i + 1]];
+  const at = (when: number, touched?: number) => {
+    const j = new Judge(c, Infinity);
+    j.tick(a.at - 0.01);
+    j.press(a.lane, when, touched);
+    j.tick(when);
+    return [j.fate[a.id], j.fate[b.id]];
+  };
+  assert.deepEqual(at(b.at - 0.01), ["miss", "perfect"]); // on the second one's beat
+  assert.deepEqual(at(a.at + 0.02), ["perfect", undefined]);
+  assert.equal(at(b.at - 0.05, a.id)[1], undefined); // the finger is on the first
 });
 
 test("letting a hold go early keeps the strike and part of the hold", () => {
@@ -196,6 +220,31 @@ test("a frame's place in time ignores the browser's noise, at any refresh rate",
     assert.ok(Math.abs(seen.at(-1)! - (1000 + (599 * 1000) / hz)) < 2);
   }
 });
+test("tiles never jump, even when a phone's audio clock is coarse and uneven", () => {
+  let page = 0;
+  let seen = 0;
+  let next = 0;
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const audio = () => {
+    if (page / 1000 >= next) [seen, next] = [page / 1000, page / 1000 + 0.055 + random() * 0.11];
+    return 3 + seen;
+  };
+  const clock = new Clock({ audio, page: () => page });
+  clock.start(0);
+  let before = 0;
+  for (page = 0; page < 60_000; page += 1000 / 60) {
+    clock.sync();
+    const now = clock.now();
+    if (page > 600) {
+      const speed = (now - before) / (1 / 60);
+      assert.ok(speed > 0.975 && speed < 1.025, `speed ${speed.toFixed(3)} at ${Math.round(page)} ms`);
+      assert.ok(Math.abs(now - page / 1000) < 0.06, `out by ${(now - page / 1000).toFixed(3)} s`);
+    }
+    before = now;
+  }
+});
+
 test("a missed frame moves tiles two steps, and a long stop starts afresh", () => {
   const pacer = new Pacer();
   let t = 0;

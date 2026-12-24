@@ -61,7 +61,7 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
         const lane = stage.laneAt(e.offsetX);
         if (lane < 0) return;
         fingers.set(e.pointerId, { pressed: lane, over: lane });
-        g.press(lane, stampOf(e));
+        g.press(lane, stampOf(e), e.offsetY);
         try {
           el.setPointerCapture(e.pointerId); // keep a drag that strays off the edge
         } catch {
@@ -163,7 +163,7 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
       )}
       {hint && phase === "playing" && (
         <p className="hint">
-          {laptop ? <>Press {keys.map((k) => <kbd key={k.code}>{k.label}</kbd>)} as each tile touches the line</> : "Tap a lane as its tile touches the line"}
+          {laptop ? <>Press {keys.map((k) => <kbd key={k.code}>{k.label}</kbd>)} as each tile meets the line</> : "Tap each tile as it meets the line"}
         </p>
       )}
       {phase === "paused" && (
@@ -181,10 +181,17 @@ export function Play({ choice, settings, room, laptop, teaching, slid, onResult,
 
 /** A panel over the field. Fingers still playing when it appears must not press its buttons. */
 function Over({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
-  const shown = useRef(0);
-  useEffect(() => void (shown.current = performance.now()), []);
+  const guard = useRef({ shown: 0, last: 0 });
+  useEffect(() => void (guard.current.shown = guard.current.last = performance.now()), []);
+  /** Wait for the tapping to stop, but never for long. */
+  const settle = (e: React.MouseEvent) => {
+    const now = performance.now();
+    const { shown, last } = guard.current;
+    if (now - last < 400 && now - shown < 1800) e.stopPropagation();
+    guard.current.last = now;
+  };
   return (
-    <div className={`over ${className}`} role="dialog" aria-label={label} onClickCapture={(e) => performance.now() - shown.current < 400 && e.stopPropagation()}>
+    <div className={`over ${className}`} role="dialog" aria-label={label} onClickCapture={settle}>
       {children}
     </div>
   );
