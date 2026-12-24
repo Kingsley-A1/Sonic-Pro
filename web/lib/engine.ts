@@ -127,7 +127,8 @@ export class PianoEngine {
     return this.voices.size;
   }
 
-  noteOn(midi: number, velocity: number, when = this.ctx.currentTime) {
+  /** With `until`, the note lets itself go at that time and nobody has to release it. */
+  noteOn(midi: number, velocity: number, when = this.ctx.currentTime, until?: number) {
     const v = clamp(velocity, 0.05, 1);
     const gain = this.ctx.createGain();
     // Before any recording has arrived, the built-in electric piano answers. A key is never silent.
@@ -139,7 +140,7 @@ export class PianoEngine {
 
     // Same string struck again: the hammer stops the old vibration.
     for (const old of this.voices) if (old.midi === midi) this.damp(old, when, 0.035);
-    this.held.add(midi);
+    if (until === undefined) this.held.add(midi);
     gain.connect(this.bus);
     const voice: Voice = { midi, gain, start: when, released: false, struck: !patch, ...made };
     voice.sources[0].onended = () => {
@@ -147,6 +148,7 @@ export class PianoEngine {
       gain.disconnect();
     };
     this.voices.add(voice);
+    if (until !== undefined && voice.release !== null) this.damp(voice, Math.max(until, when + 0.06), voice.release);
     if (this.voices.size > MAX_VOICES) this.steal(when);
   }
 
@@ -212,7 +214,8 @@ export class PianoEngine {
   allOff() {
     this.setPedal(false);
     this.held.clear();
-    for (const v of this.voices) if (!v.released) this.damp(v, this.ctx.currentTime, 0.08);
+    // A quick fade also silences notes that were told in advance when to stop.
+    for (const v of this.voices) this.damp(v, this.ctx.currentTime, v.released ? 0.035 : 0.08);
   }
 
   private damp(v: Voice, when: number, tau: number) {

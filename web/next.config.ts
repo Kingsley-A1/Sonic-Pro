@@ -12,6 +12,8 @@ const config: NextConfig = {
         source: "/samples/v1/:file*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
+      // Song files carry a fingerprint in their name, so a corrected song has a new address.
+      { source: "/songs/:file*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
     ];
   },

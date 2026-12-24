@@ -44,3 +44,12 @@ The order things arrive in is deliberate:
 Downloads that stall for 12 seconds are dropped and retried, and retried at once when the network returns. How much to download is decided in `choosePlan` (`lib/loader.ts`): 2.7 MB on 2G or data saver, about 5.5 MB on most phones, 11 MB on computers and on Android phones with 8 GB of memory on Wi-Fi.
 
 After the first visit the page opens from the phone itself. New versions download in the background and appear on the visit after that.
+
+## Tiles
+
+The third way to play. `components/tiles/` holds the screens and `lib/tiles/` the game, which never touches React while a song is playing.
+
+- `chart.ts` turns a song into tiles for any level. `judge.ts` decides hits, lives and score. Both are plain functions of time, so a slow phone is judged exactly like a fast one.
+- `clock.ts` is song time: the audio clock, smoothed. `game.ts` runs a round; `stage.ts` draws it on one canvas from pictures painted beforehand.
+- `store.ts` keeps scores and settings on the device, behind an interface an account could later stand behind.
+- `public/songs/` and `lib/tiles/catalogue.json` are built by `node --experimental-strip-types scripts/songs/import.ts` from the list in `scripts/songs/library.ts`. The importer refuses a score whose licence doesn't allow it, or whose composer or arranger died less than 70 years ago. Don't edit its output by hand.

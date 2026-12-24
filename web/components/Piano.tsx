@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { SERVER_STATUS, getApp, install, keepApp, keepForOffline, startApp, watchApp } from "@/lib/app";
 import { instrument, type Status } from "@/lib/instrument";
@@ -17,7 +18,18 @@ import { RecordPanel } from "./RecordPanel";
 import { Sky } from "./Sky";
 import { useComputerKeys } from "./useComputerKeys";
 
-type Mode = "eight" | "full";
+const loadTiles = () => import("./tiles/Tiles");
+const Tiles = dynamic(
+  () =>
+    loadTiles().catch(() => ({
+      default: (_: { room: Room; laptop: boolean }) => (
+        <p className="tiles-wait">Tiles didn’t download. <button className="link" onClick={() => location.reload()}>Try again</button></p>
+      ),
+    })),
+  { ssr: false, loading: () => <p className="tiles-wait">Laying out the tiles…</p> },
+);
+
+type Mode = "eight" | "full" | "tiles";
 type Tab = IconName;
 const TABS: { id: Tab; name: string }[] = [
   { id: "songs", name: "Songs" },
@@ -85,7 +97,8 @@ export function Piano() {
     if (status.load === "ready") keepApp();
   }, [status.load]);
   useEffect(() => {
-    if (allLoaded) void keepForOffline();
+    // The tiles come along too, so all three ways to play work offline.
+    if (allLoaded) void loadTiles().then((t) => t.keepSome()).catch(() => {}).then(keepForOffline);
   }, [allLoaded]);
   useEffect(() => {
     document.documentElement.dataset.room = room.id;
@@ -108,7 +121,7 @@ export function Piano() {
     setBase((b) => Math.min(96, Math.max(24, b + 12 * octaves)));
     setShifts((n) => n + 1);
   };
-  useComputerKeys({ letters, chordFor, shift: mode === "full" ? shift : undefined });
+  useComputerKeys({ off: mode === "tiles", letters, chordFor, shift: mode === "full" ? shift : undefined });
   // In a song, the letters follow the tune.
   const nextNote = song?.steps[status.step]?.note;
   useEffect(() => {
@@ -118,6 +131,7 @@ export function Piano() {
   const switchMode = (next: Mode) => {
     if (next === mode) return;
     if (status.playingTune) instrument.stopTune();
+    if (next === "tiles") setGift(null);
     if (next === "eight") {
       if (song && !song.keys) instrument.choose(null);
       instrument.setPedal(false);
@@ -209,34 +223,41 @@ export function Piano() {
         <div className="segmented" role="group" aria-label="Keyboard">
           <button aria-pressed={mode === "eight"} onClick={() => switchMode("eight")}>8 keys</button>
           <button aria-pressed={mode === "full"} onClick={() => switchMode("full")}>88 keys</button>
+          <button aria-pressed={mode === "tiles"} onClick={() => switchMode("tiles")}>Tiles</button>
         </div>
       </header>
 
-      <Message
-        status={status}
-        said={said}
-        gift={gift}
-        letters={laptop ? letters : null}
-        onAct={(action) => {
-          if (action === "song") {
-            choose("ode");
-            setTab("songs");
-          } else setTab(action === "tone" ? "sound" : "record");
-        }}
-      />
-
-      {mode === "eight" ? (
-        <EightKeys keys={keys} tonic={song?.tonic ?? tonic} room={room} invite={status.tip?.id === "play" && !song} chordFor={chordFor} letters={laptop ? letters : null} />
+      {mode === "tiles" ? (
+        <Tiles room={room} laptop={laptop} />
       ) : (
-        <FullPiano notes={inView} base={base} shifts={shifts} setBase={setBase} following={!!song} letters={laptop ? letters : null} />
-      )}
+        <>
+          <Message
+            status={status}
+            said={said}
+            gift={gift}
+            letters={laptop ? letters : null}
+            onAct={(action) => {
+              if (action === "song") {
+                choose("ode");
+                setTab("songs");
+              } else setTab(action === "tone" ? "sound" : "record");
+            }}
+          />
 
-      <footer className="controls">
-        <Tabs tab={tab} setTab={setTab} recording={status.recording === "on"} />
-        <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} key={tab}>
-          <div>{panels[tab]}</div>
-        </div>
-      </footer>
+          {mode === "eight" ? (
+            <EightKeys keys={keys} tonic={song?.tonic ?? tonic} room={room} invite={status.tip?.id === "play" && !song} chordFor={chordFor} letters={laptop ? letters : null} />
+          ) : (
+            <FullPiano notes={inView} base={base} shifts={shifts} setBase={setBase} following={!!song} letters={laptop ? letters : null} />
+          )}
+
+          <footer className="controls">
+            <Tabs tab={tab} setTab={setTab} recording={status.recording === "on"} />
+            <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} key={tab}>
+              <div>{panels[tab]}</div>
+            </div>
+          </footer>
+        </>
+      )}
     </main>
   );
 }

@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { checkChart, makeChart, type Chart } from "../lib/tiles/chart.ts";
+import { Clock } from "../lib/tiles/clock.ts";
+import { LEVELS, LEVEL_IDS, type Level } from "../lib/tiles/config.ts";
+import { Judge } from "../lib/tiles/judge.ts";
+import { checkSong, timer, type Song } from "../lib/tiles/song.ts";
+
+const songs: Song[] = readdirSync("public/songs").map((f) => checkSong(JSON.parse(readFileSync(`public/songs/${f}`, "utf8"))));
+const catalogue: { id: string; file: string; licence: string; licenceUrl: string | null; credit: string }[] = JSON.parse(readFileSync("lib/tiles/catalogue.json", "utf8"));
+const song = songs.find((s) => s.id === "amazing-grace")!;
+
+/** Plays a chart with a given error, looking at the clock only `fps` times a second. */
+function play(chart: Chart, off = 0, fps = 60) {
+  const j = new Judge(chart, Infinity);
+  const inputs = chart.tiles.flatMap((t) => [
+    { at: t.at + off, lane: t.lane, down: true },
+    ...(t.hold ? [{ at: t.at + t.hold, lane: t.lane, down: false }] : []),
+  ]).sort((a, z) => a.at - z.at);
+  let i = 0;
+  for (let t = chart.start; t < chart.end + 1; t += 1 / fps) {
+    for (; i < inputs.length && inputs[i].at <= t; i++) {
+      if (inputs[i].down) j.press(inputs[i].lane, inputs[i].at);
+      else j.release(inputs[i].lane, inputs[i].at);
+    }
+    j.tick(t);
+  }
+  return j;
+}
+
+test("the library is 240 songs, each listed once with its file, licence and credit", () => {
+  assert.equal(songs.length, 240);
+  assert.equal(new Set(catalogue.map((c) => c.id)).size, 240);
+  for (const c of catalogue) {
+    assert.ok(readdirSync("public/songs").includes(c.file), c.file);
+    assert.ok(c.credit);
+    if (c.licence !== "PD") assert.ok(c.licenceUrl, c.id);
+  }
+});
+
+test("every song makes fair tiles at every level, and perfect play scores 100%", () => {
+  for (const s of songs) {
+    for (const level of LEVEL_IDS) {
+      const c = makeChart(s, level);
+      assert.equal(checkChart(c), null, `${s.id} ${level}`);
+      assert.ok(c.tiles[0].at - c.start >= LEVELS[level].travel, `${s.id} ${level}: first tile has no room to fall`);
+      const j = play(c);
+      assert.equal(j.accuracy.toFixed(9), "1.000000000", `${s.id} ${level}`);
+      assert.equal(j.stars, 3);
+      assert.equal(j.tally.counts.miss + j.tally.wrong, 0);
+    }
+  }
+});
+
+test("no note of the tune is lost: every one is in a tile or follows one", () => {
+  for (const s of songs) {
+    for (const level of LEVEL_IDS) {
+      const n = makeChart(s, level).tiles.filter((t, i, all) => !(t.double && all[i - 1]?.double && all[i - 1].at === t.at)).reduce((x, t) => x + 1 + t.tail.length, 0);
+      assert.equal(n, s.melody.length, `${s.id} ${level}`);
+    }
+  }
+});
+
+test("harder levels have more tiles, or as many", () => {
+  for (const s of songs) {
+    const n = LEVEL_IDS.map((l) => makeChart(s, l).tiles.length);
+    assert.ok(n[0] <= n[1] && n[1] <= n[2] && n[2] <= n[3] * 1.05, `${s.id} ${n}`);
+  }
+});
+
+test("timing windows hold at their edges", () => {
+  for (const level of ["easy", "normal", "hard"] as Level[]) {
+    const { windows } = LEVELS[level];
+    const c = makeChart(song, level);
+    const at = (off: number) => {
+      const r = new Judge(c).press(c.tiles[0].lane, c.tiles[0].at + off);
+      return r.kind === "hit" ? r.grade : r.kind;
+    };
+    for (const side of [1, -1]) {
+      assert.equal(at(side * windows.perfect), "perfect");
+      assert.equal(at(side * (windows.perfect + 0.001)), "great");
+      assert.equal(at(side * (windows.great + 0.001)), "good");
+      assert.equal(at(side * (windows.good + 0.001)), "wrong");
+    }
+  }
+});
+
+test("one press plays one tile; two fingers play a double", () => {
+  const c = songs.map((s) => makeChart(s, "hard")).find((x) => x.tiles.some((t) => t.double))!;
+  const [a, b] = c.tiles.filter((t) => t.double);
+  assert.equal(a.at, b.at);
+  const j = new Judge(c, Infinity);
+  j.tick(a.at - 0.05);
+  j.press(a.lane, a.at);
+  assert.equal(j.fate[a.id], "perfect");
+  assert.equal(j.fate[b.id], undefined);
+  j.press(b.lane, b.at);
+  assert.equal(j.fate[b.id], "perfect");
+});
+
+test("a missed tile costs a life and the combo; a wrong tap costs only the combo", () => {
+  const c = makeChart(song, "normal");
+  const j = new Judge(c);
+  j.press(c.tiles[0].lane, c.tiles[0].at);
+  assert.equal(j.tally.combo, 1);
+  assert.equal(j.press((c.tiles[0].lane + 2) % 4, c.tiles[0].at + 0.01).kind, "wrong");
+  assert.deepEqual([j.tally.combo, j.tally.lives], [0, 3]);
+  j.tick(c.tiles[1].at + 0.2);
+  assert.deepEqual([j.tally.combo, j.tally.lives, j.tally.counts.miss], [0, 2, 1]);
+});
+
+test("letting a hold go early keeps the strike and part of the hold", () => {
+  const c = makeChart(song, "normal");
+  const t = c.tiles.find((x) => x.hold)!;
+  const j = new Judge(c, Infinity);
+  j.tick(t.at - 0.1);
+  j.press(t.lane, t.at);
+  const lives = j.tally.lives;
+  const r = j.release(t.lane, t.at + t.hold / 2);
+  assert.ok(r?.kind === "held" && Math.abs(r.share - 0.5) < 0.01);
+  assert.equal(j.tally.combo, 1);
+  assert.equal(j.tally.lives, lives);
+});
+
+test("twenty frames a second judges the same as sixty", () => {
+  const c = makeChart(song, "hard");
+  for (const off of [0, 0.03, -0.06, 0.1]) assert.deepEqual(play(c, off, 20).tally, play(c, off, 60).tally);
+});
+
+test("bad songs are refused with a reason", () => {
+  const bad = (change: Partial<Song>) => () => checkSong({ ...structuredClone(song), ...change });
+  assert.throws(bad({ rights: { ...song.rights, licence: "CC BY-NC 4.0" as "PD" } }), /licence not accepted/);
+  assert.throws(bad({ rights: undefined }), /missing rights/);
+  assert.throws(bad({ melody: [[1, 1, 60], ...song.melody] }), /before beat 2/);
+  assert.throws(bad({ melody: [...song.melody, [4, 1, 60]] }), /out of order/);
+  assert.throws(bad({ schemaVersion: 2 as 1 }), /unknown format/);
+});
+
+test("beats become seconds across a change of tempo", () => {
+  const at = timer([{ beat: 0, bpm: 60 }, { beat: 4, bpm: 120 }]);
+  assert.deepEqual([0, 4, 6].map(at), [0, 4, 5]);
+});
+
+test("song time stays smooth and true when the audio clock moves in steps", () => {
+  let page = 0;
+  const audio = () => 5 + Math.floor(page / 1000 / 0.0213) * 0.0213; // a phone with a slow audio clock
+  const clock = new Clock({ audio, page: () => page });
+  clock.start(-2);
+  let last = clock.now();
+  let worst = 0;
+  for (let i = 0; i < 60 * 300; i++) {
+    page += 1000 / 60;
+    clock.sync();
+    const t = clock.now();
+    if (i > 120) worst = Math.max(worst, Math.abs(t - last - 1 / 60));
+    last = t;
+  }
+  assert.ok(worst < 0.0015, `unsteady by ${worst}`);
+  assert.ok(Math.abs(last - (-2 + 300)) < 0.022, `drifted to ${last}`);
+});
+
+test("ten pauses leave the song where it was", () => {
+  let page = 0;
+  const clock = new Clock({ audio: () => page / 1000, page: () => page });
+  clock.start(0);
+  for (let i = 0; i < 10; i++) {
+    page += 1000;
+    const at = clock.stop();
+    page += 700;
+    assert.equal(clock.now(), at);
+    clock.start(at);
+  }
+  assert.ok(Math.abs(clock.now() - 10) < 1e-6);
+});
+
+test("a faster lap begins without a gap", () => {
+  let page = 0;
+  const clock = new Clock({ audio: () => page / 1000, page: () => page });
+  clock.start(0);
+  page = 10_004;
+  clock.jump(10, -2, 1.05);
+  assert.ok(Math.abs(clock.now() - (-2 + 0.004 * 1.05)) < 1e-9);
+  assert.ok(Math.abs(clock.due(-2) - 10) < 1e-9);
+});

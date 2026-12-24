@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { instrument } from "@/lib/instrument";
 import type { Letters } from "@/lib/letters";
 
-type Options = { letters: Letters; chordFor: (midi: number) => number[] | undefined; shift?: (octaves: 1 | -1) => void };
+type Options = { off?: boolean; letters: Letters; chordFor: (midi: number) => number[] | undefined; shift?: (octaves: 1 | -1) => void };
 
 /** Letters play notes, Shift strikes harder, Space is the pedal, Z and X move an octave. Uses physical positions, so any layout works. */
 export function useComputerKeys(options: Options) {
@@ -19,7 +19,8 @@ export function useComputerKeys(options: Options) {
     };
     const onDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as Element).closest?.("select, input")) return;
-      const { letters, chordFor, shift } = latest.current;
+      const { off, letters, chordFor, shift } = latest.current;
+      if (off) return;
       if (e.code === "Space" && !(e.target as Element).closest?.("button")) {
         e.preventDefault();
         if (!e.repeat) instrument.setPedal(true);

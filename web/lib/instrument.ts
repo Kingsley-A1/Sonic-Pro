@@ -119,6 +119,16 @@ class Instrument {
   }
   retry = () => this.patience.hurry();
 
+  /** Hand the piano over to the tiles game. Everything else falls silent first. */
+  async stage() {
+    this.setPedal(false);
+    this.choose(null);
+    this.load();
+    await this.starter;
+    await this.ctx!.resume();
+    return { ctx: this.ctx!, engine: this.engine! };
+  }
+
   /** Out of sight: let go of every key and rest the audio, which otherwise drains the battery. */
   private onVisibility = () => {
     const { recording, listening, playingTune } = this.status;

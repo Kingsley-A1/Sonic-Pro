@@ -67,6 +67,10 @@ h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; white-space: no
 .segmented button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 9px; background: none; cursor: pointer; }
 .segmented [aria-pressed="true"] { background: var(--on); color: var(--on-ink); }
 
+.segmented button { white-space: nowrap; }
+@media (max-width: 400px) { .segmented button { padding: 0 9px; } h1 { font-size: 17px; white-space: nowrap; } }
+.tiles-wait { grid-row: 2 / -1; place-self: center; color: var(--ink-soft); }
+
 /* Two lines are always reserved, so tips never push the keys around. */
 .message { display: grid; gap: 6px; justify-items: center; align-content: center; text-align: center; height: 62px; }
 .message p { font-size: 17px; text-wrap: balance; }

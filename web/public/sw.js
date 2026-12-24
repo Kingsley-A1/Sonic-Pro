@@ -29,8 +29,8 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-const store = (path) => (path.startsWith("/samples/") ? SOUNDS : APP);
-const forever = (path) => path.startsWith("/samples/") || path.startsWith("/_next/static/") || path.startsWith("/icons/");
+const store = (path) => (path.startsWith("/samples/") || path.startsWith("/songs/") ? SOUNDS : APP);
+const forever = (path) => path.startsWith("/samples/") || path.startsWith("/_next/static/") || path.startsWith("/icons/") || path.startsWith("/songs/");
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
