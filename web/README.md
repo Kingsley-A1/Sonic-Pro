@@ -23,6 +23,7 @@ npm test && npm run typecheck && npm run build
 | `lib/app.ts`, `public/sw.js` | Installing and playing offline (production builds only). |
 | `lib/letters.ts` | Which computer key plays which note, and the letters shown on the keys. |
 | `lib/songs.ts` | Songs as short text. Add one here; the tests check it fits the keys. |
+| `components/useGlide.ts` | Moves the 88-key view smoothly. Draws straight to the page; don't put the moving position in React state. |
 | `components/` | Screen layout, the 88-key view, touch and computer-key input. |
 
 Notes go straight from the touch handler to the audio engine. Don't route them through React state: a slow render would delay the sound.

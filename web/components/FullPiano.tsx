@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { instrument } from "@/lib/instrument";
 import type { Letters } from "@/lib/letters";
 import { fullName, isBlack, noteName } from "@/lib/music";
+import { useGlide } from "./useGlide";
 import { usePointers } from "./usePointers";
 
 const FIRST = 21;
@@ -38,9 +39,15 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
   const bed = useRef<HTMLDivElement>(null);
   const els = useRef(new Map<number, HTMLElement>());
   const [shown, setShown] = useState(15);
-  const [first, setFirst] = useState(21);
-  const view = useRef({ shown, first });
-  view.current = { shown, first };
+  const width = useRef(shown);
+  width.current = shown;
+  const strip = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLElement>(null);
+  /** The leftmost white key in view: `view` is where it is this instant, `first` where it last came to rest. */
+  const { view, rest: first, go } = useGlide(21, (at) => {
+    strip.current!.style.transform = `translateX(${(-at / WHITES) * 100}%)`;
+    if (frame.current) frame.current.style.transform = `translateX(${(at / width.current) * 100}%)`;
+  });
 
   useEffect(() => instrument.drawn(), []);
   useLayoutEffect(() => {
@@ -52,23 +59,29 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
     return () => ro.disconnect();
   }, []);
 
-  const scrollTo = useCallback((x: number) => setFirst(Math.round(Math.min(WHITES - view.current.shown, Math.max(0, x)))), []);
-  useEffect(() => scrollTo(view.current.first), [shown, scrollTo]);
+  const scrollTo = useCallback(
+    (x: number, how?: "jump" | "travel" | "follow") => go(Math.min(WHITES - width.current, Math.max(0, x)), how),
+    [go],
+  );
 
   // Start each song with its hands in view; otherwise start around middle C.
-  useEffect(() => {
+  const placed = useRef(0);
+  useLayoutEffect(() => {
     const at = (notes ?? [60, 76]).map(leftOf);
-    scrollTo((Math.min(...at) + Math.max(...at) + 1) / 2 - view.current.shown / 2);
+    // Glide between songs, but never while the screen itself is changing size.
+    scrollTo((Math.min(...at) + Math.max(...at) + 1) / 2 - shown / 2, placed.current === shown ? "travel" : "jump");
+    placed.current = shown;
   }, [notes, shown, scrollTo]);
 
   // Z and X move the letters: bring them into view.
   useEffect(() => {
     if (!shifts) return;
-    const { first, shown } = view.current;
+    const first = view.current.goal;
+    const shown = width.current;
     const x = leftOf(base);
     if (x < first) scrollTo(x);
     else if (x + 11 > first + shown) scrollTo(x + 11 - shown);
-  }, [shifts, scrollTo]);
+  }, [shifts, scrollTo]); // only when Z or X is pressed
   // Moving along the keyboard takes the letters with it.
   useEffect(() => {
     if (following || !letters) return;
@@ -82,7 +95,8 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
     const light = (midi: number | null) => {
       els.current.forEach((el, m) => el.classList.toggle("next", m === midi));
       if (midi === null) return;
-      const { first, shown } = view.current;
+      const first = view.current.goal;
+      const shown = width.current;
       const x = leftOf(midi);
       if (x < first || x + 1 > first + shown) scrollTo(x + 0.5 - shown / 2);
     };
@@ -99,7 +113,7 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
     const u = (x - r.left) / r.width;
     const v = (y - r.top) / r.height;
     if (u < 0 || u >= 1 || v < 0 || v > 1) return null;
-    const at = view.current.first + u * view.current.shown;
+    const at = view.current.now + u * width.current;
     const black = v < BLACK_DEPTH && KEYS.find((k) => k.black && at >= k.left && at < k.left + BLACK_WIDTH);
     const key = black || KEYS.find((k) => !k.black && k.left === Math.floor(at));
     if (!key) return null;
@@ -107,19 +121,59 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
   }, []);
   usePointers(bed, hitTest);
 
+  /** Where on the frame it was taken hold of, in white keys. */
+  const grip = useRef<number | null>(null);
   const pan = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.type === "pointerdown") e.currentTarget.setPointerCapture(e.pointerId);
-    else if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const r = e.currentTarget.getBoundingClientRect();
-    scrollTo(((e.clientX - r.left) / r.width) * WHITES - shown / 2);
+    const at = ((e.clientX - r.left) / r.width) * WHITES;
+    if (e.type === "pointerdown") {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const inside = at - view.current.now;
+      // Taken by the frame, it stays under the finger. Elsewhere, the view travels to the spot.
+      if (inside >= 0 && inside <= shown) grip.current = inside;
+      else {
+        grip.current = shown / 2;
+        scrollTo(at - shown / 2);
+      }
+    } else if (grip.current === null) return;
+    else if (e.type === "pointermove") scrollTo(at - grip.current, "follow");
+    else {
+      // Come to rest on a whole key, so none is left half hidden.
+      grip.current = null;
+      scrollTo(view.current.goal);
+    }
   };
+  // A trackpad or mouse wheel moves it too.
+  const map = useRef<HTMLDivElement>(null);
+  const partial = shown < WHITES;
+  useEffect(() => {
+    const el = map.current;
+    if (!el) return;
+    let settle = 0;
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // zooming the page
+      e.preventDefault();
+      if (grip.current !== null) return;
+      const by = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      scrollTo(view.current.goal + (e.deltaMode ? by : by / 50), "follow");
+      clearTimeout(settle);
+      settle = window.setTimeout(() => grip.current === null && scrollTo(view.current.goal), 140);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      clearTimeout(settle);
+      el.removeEventListener("wheel", wheel);
+    };
+  }, [partial, scrollTo, view]);
   const lowest = KEYS.find((k) => !k.black && k.left >= first - 0.01)!;
 
   return (
     <div className="stage full">
-      {shown < WHITES && (
+      {partial && (
         <div
           className="map"
+          ref={map}
           role="slider"
           tabIndex={0}
           aria-label="Move along the keyboard"
@@ -129,9 +183,13 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
           aria-valuetext={`From ${fullName(lowest.midi)}`}
           onPointerDown={pan}
           onPointerMove={pan}
+          onPointerUp={pan}
+          onPointerCancel={pan}
           onKeyDown={(e) => {
-            if (e.key === "ArrowRight") scrollTo(first + 1);
-            if (e.key === "ArrowLeft") scrollTo(first - 1);
+            if (e.key === "ArrowRight") scrollTo(view.current.goal + 1);
+            if (e.key === "ArrowLeft") scrollTo(view.current.goal - 1);
+            if (e.key === "Home") scrollTo(0);
+            if (e.key === "End") scrollTo(WHITES);
           }}
         >
           <svg viewBox={`0 0 ${WHITES} 4`} preserveAspectRatio="none" aria-hidden="true">
@@ -145,13 +203,13 @@ export function FullPiano({ notes, base, shifts, setBase, following, letters }: 
               />
             )).sort((a, b) => Number(a.props.className === "b") - Number(b.props.className === "b"))}
           </svg>
-          <i style={{ left: `${(first / WHITES) * 100}%`, width: `${(shown / WHITES) * 100}%` }} />
+          <i ref={frame} style={{ width: `${(shown / WHITES) * 100}%` }} />
         </div>
       )}
       <div className="case">
         <div className="felt" />
         <div className="bed" ref={bed} role="group" aria-label="Piano keys. On a computer keyboard, the letters A to L play and Z and X change octave.">
-          <div className="strip" style={{ width: `${(WHITES / shown) * 100}%`, transform: `translateX(${(-first / WHITES) * 100}%)` }}>
+          <div className="strip" ref={strip} style={{ width: `${(WHITES / shown) * 100}%` }}>
             {KEYS.map((k) => (
               <div
                 key={k.midi}

@@ -16,7 +16,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#080c14",
+  themeColor: "#04070f",
 };
 
 // Runs before the first paint, so a saved room never flashes the wrong colours.
