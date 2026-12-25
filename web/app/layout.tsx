@@ -3,14 +3,16 @@ import "@fontsource-variable/schibsted-grotesk";
 import "./globals.css";
 
 const description = "A real grand piano in your pocket. Play eight glowing keys, all eighty-eight, or 240 songs as falling tiles.";
+// Chat apps keep a picture for as long as its address stays the same, so a new picture needs a new file name.
+const picture = { url: "/share-v2.jpg", width: 1200, height: 630, type: "image/jpeg", alt: "Sonic Piano: eight ivory keys in a walnut case, with one key pressed" };
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://sonicpro.vercel.app"),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://sonicpro.bespoketech.com.ng"),
   title: "Sonic Piano",
   description,
   icons: { apple: "/icons/apple.png" },
   appleWebApp: { capable: true, title: "Sonic Piano", statusBarStyle: "black-translucent" },
-  openGraph: { title: "Sonic Piano", description, type: "website", url: "/", images: [{ url: "/share.jpg", width: 1200, height: 630 }] },
-  twitter: { card: "summary_large_image", title: "Sonic Piano", description, images: ["/share.jpg"] },
+  openGraph: { title: "Sonic Piano", description, siteName: "Sonic Piano", type: "website", url: "/", images: [picture] },
+  twitter: { card: "summary_large_image", title: "Sonic Piano", description, images: [picture] },
 };
 export const viewport: Viewport = {
   width: "device-width",
